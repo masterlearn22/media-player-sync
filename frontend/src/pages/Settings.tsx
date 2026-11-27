@@ -243,16 +243,16 @@ export function Settings() {
 
       {/* Optional TMDB Enrichment */}
       <section className="rounded-md border border-[#2A2A27] bg-[#1A1A18] p-5 space-y-3">
-        <h2 className="text-sm font-semibold text-[#F5F5F3]">Offline-First Metadata (Optional TMDB)</h2>
+        <h2 className="text-sm font-semibold text-[#F5F5F3]">Posters & Metadata (Offline-First)</h2>
         <p className="text-xs text-[#9E9E98]">
-          Local poster.jpg files are always served automatically. Optionally enter a TMDB API v3 key to download and cache posters/synopses locally for offline playback.
+          CineVault automatically uses local poster.jpg files or extracts video frame thumbnails via FFmpeg. To fetch official movie posters and synopses, enter a free TMDB API Key (v3) or Read Access Token (v4) below and click Scan — all posters are cached locally afterward.
         </p>
         <form onSubmit={handleSaveSettings} className="flex flex-col sm:flex-row gap-3">
           <input
             type="password"
             value={tmdbKey}
             onChange={(e) => setTmdbKey(e.target.value)}
-            placeholder="TMDB API Key (optional)"
+            placeholder="TMDB API Key (v3) or Bearer Token (v4)"
             className="w-full rounded border border-[#2A2A27] bg-[#111110] px-3 py-2 text-xs font-mono text-[#F5F5F3] placeholder:text-[#9E9E98]"
           />
           <button
