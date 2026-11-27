@@ -141,10 +141,11 @@ type TMDBMetadata struct {
 	CollectionName string
 }
 
-// FetchTMDBMetadata queries TMDB if apiKey is configured and caches poster/backdrop images locally.
+// FetchTMDBMetadata queries TMDB if apiKey (v3 API key or v4 Bearer token) is configured and caches images locally.
 func FetchTMDBMetadata(ctx context.Context, apiKey, posterCacheDir, title string, year *int, isSeries bool) (TMDBMetadata, error) {
 	apiKey = strings.TrimSpace(apiKey)
-	if apiKey == "" || strings.TrimSpace(title) == "" {
+	cleanQuery := strings.TrimSpace(title)
+	if apiKey == "" || cleanQuery == "" {
 		return TMDBMetadata{}, nil
 	}
 
@@ -153,51 +154,24 @@ func FetchTMDBMetadata(ctx context.Context, apiKey, posterCacheDir, title string
 		endpoint = "tv"
 	}
 
-	params := url.Values{}
-	params.Set("api_key", apiKey)
-	params.Set("query", title)
-	if year != nil && *year > 0 {
-		if isSeries {
-			params.Set("first_air_date_year", strconv.Itoa(*year))
-		} else {
-			params.Set("year", strconv.Itoa(*year))
-		}
-	}
-
-	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	reqCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 
-	searchURL := fmt.Sprintf("https://api.themoviedb.org/3/search/%s?%s", endpoint, params.Encode())
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, searchURL, nil)
+	hit, err := searchTMDB(reqCtx, apiKey, endpoint, cleanQuery, year, isSeries)
 	if err != nil {
 		return TMDBMetadata{}, err
 	}
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return TMDBMetadata{}, err
+	if hit.ID == 0 && year != nil {
+		// Retry without year filter if year metadata slightly differs.
+		hit, err = searchTMDB(reqCtx, apiKey, endpoint, cleanQuery, nil, isSeries)
+		if err != nil {
+			return TMDBMetadata{}, err
+		}
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return TMDBMetadata{}, fmt.Errorf("tmdb search status %d", resp.StatusCode)
-	}
-
-	var searchResp struct {
-		Results []struct {
-			ID           int    `json:"id"`
-			Overview     string `json:"overview"`
-			PosterPath   string `json:"poster_path"`
-			BackdropPath string `json:"backdrop_path"`
-		} `json:"results"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&searchResp); err != nil {
-		return TMDBMetadata{}, err
-	}
-	if len(searchResp.Results) == 0 {
+	if hit.ID == 0 {
 		return TMDBMetadata{}, nil
 	}
 
-	hit := searchResp.Results[0]
 	meta := TMDBMetadata{Overview: hit.Overview}
 
 	if hit.PosterPath != "" {
@@ -212,8 +186,8 @@ func FetchTMDBMetadata(ctx context.Context, apiKey, posterCacheDir, title string
 	}
 
 	if !isSeries && hit.ID > 0 {
-		detailURL := fmt.Sprintf("https://api.themoviedb.org/3/movie/%d?api_key=%s", hit.ID, url.QueryEscape(apiKey))
-		if dReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, detailURL, nil); err == nil {
+		detailURL := fmt.Sprintf("https://api.themoviedb.org/3/movie/%d", hit.ID)
+		if dReq, err := buildTMDBRequest(reqCtx, apiKey, detailURL, nil); err == nil {
 			if dResp, err := http.DefaultClient.Do(dReq); err == nil {
 				var detail struct {
 					BelongsToCollection *struct {
@@ -232,6 +206,146 @@ func FetchTMDBMetadata(ctx context.Context, apiKey, posterCacheDir, title string
 	}
 
 	return meta, nil
+}
+
+type tmdbSearchHit struct {
+	ID           int    `json:"id"`
+	Overview     string `json:"overview"`
+	PosterPath   string `json:"poster_path"`
+	BackdropPath string `json:"backdrop_path"`
+}
+
+func searchTMDB(ctx context.Context, apiKey, endpoint, title string, year *int, isSeries bool) (tmdbSearchHit, error) {
+	params := url.Values{}
+	params.Set("query", title)
+	if year != nil && *year > 0 {
+		if isSeries {
+			params.Set("first_air_date_year", strconv.Itoa(*year))
+		} else {
+			params.Set("year", strconv.Itoa(*year))
+		}
+	}
+
+	searchURL := fmt.Sprintf("https://api.themoviedb.org/3/search/%s", endpoint)
+	req, err := buildTMDBRequest(ctx, apiKey, searchURL, params)
+	if err != nil {
+		return tmdbSearchHit{}, err
+	}
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return tmdbSearchHit{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return tmdbSearchHit{}, fmt.Errorf("tmdb search status %d", resp.StatusCode)
+	}
+
+	var searchResp struct {
+		Results []tmdbSearchHit `json:"results"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&searchResp); err != nil {
+		return tmdbSearchHit{}, err
+	}
+	if len(searchResp.Results) == 0 {
+		return tmdbSearchHit{}, nil
+	}
+	return searchResp.Results[0], nil
+}
+
+func buildTMDBRequest(ctx context.Context, apiKey, baseURL string, params url.Values) (*http.Request, error) {
+	if params == nil {
+		params = url.Values{}
+	}
+	isBearer := strings.HasPrefix(apiKey, "eyJ") || strings.Count(apiKey, ".") == 2
+	if !isBearer {
+		params.Set("api_key", apiKey)
+	}
+	fullURL := baseURL
+	if encoded := params.Encode(); encoded != "" {
+		fullURL += "?" + encoded
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fullURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	if isBearer {
+		req.Header.Set("Authorization", "Bearer "+apiKey)
+	}
+	return req, nil
+}
+
+// GenerateVideoThumbnail extracts a cached JPEG frame from a video file using FFmpeg when no poster exists.
+func GenerateVideoThumbnail(ctx context.Context, videoPath string, durationSec float64, posterCacheDir string) string {
+	ffmpegPath, err := exec.LookPath("ffmpeg")
+	if err != nil || strings.TrimSpace(posterCacheDir) == "" {
+		return ""
+	}
+	if err := os.MkdirAll(posterCacheDir, 0o755); err != nil {
+		return ""
+	}
+
+	sum := sha1.Sum([]byte(videoPath))
+	filename := "thumb_" + hex.EncodeToString(sum[:]) + ".jpg"
+	target := filepath.Join(posterCacheDir, filename)
+	if info, err := os.Stat(target); err == nil && info.Size() > 0 {
+		return "/api/posters/" + filename
+	}
+
+	seekSec := 0.0
+	switch {
+	case durationSec > 120:
+		seekSec = 90
+	case durationSec > 20:
+		seekSec = durationSec * 0.25
+	case durationSec > 2:
+		seekSec = durationSec * 0.5
+	}
+
+	if runThumbnailFFmpeg(ctx, ffmpegPath, videoPath, seekSec, target) {
+		return "/api/posters/" + filename
+	}
+	if seekSec > 0 && runThumbnailFFmpeg(ctx, ffmpegPath, videoPath, 0, target) {
+		return "/api/posters/" + filename
+	}
+	return ""
+}
+
+func runThumbnailFFmpeg(ctx context.Context, ffmpegPath, videoPath string, seekSec float64, target string) bool {
+	thumbCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+
+	tmp := target + ".tmp.jpg"
+	args := make([]string, 0, 12)
+	args = append(args, "-y")
+	if seekSec > 0 {
+		args = append(args, "-ss", fmt.Sprintf("%.2f", seekSec))
+	}
+	args = append(args,
+		"-i", videoPath,
+		"-frames:v", "1",
+		"-vf", "scale=480:-1",
+		"-q:v", "4",
+		tmp,
+	)
+
+	cmd := exec.CommandContext(thumbCtx, ffmpegPath, args...)
+	procutil.HideWindow(cmd)
+	if err := cmd.Run(); err != nil {
+		_ = os.Remove(tmp)
+		return false
+	}
+
+	info, err := os.Stat(tmp)
+	if err != nil || info.Size() == 0 {
+		_ = os.Remove(tmp)
+		return false
+	}
+	if err := os.Rename(tmp, target); err != nil {
+		_ = os.Remove(tmp)
+		return false
+	}
+	return true
 }
 
 func downloadAndCacheImage(ctx context.Context, imageURL, cacheDir string) (string, error) {

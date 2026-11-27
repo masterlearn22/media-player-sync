@@ -1,6 +1,10 @@
 package scanner
 
-import "testing"
+import (
+	"context"
+	"net/url"
+	"testing"
+)
 
 func TestParseFilenameMoviesAndSeries(t *testing.T) {
 	tests := []struct {
@@ -151,5 +155,33 @@ func TestInferCollectionAndPrefixOrder(t *testing.T) {
 	}
 	if !(ord1 < ord3 && ord3 < ord4 && ord4 < ord10) {
 		t.Fatalf("expected strict chronological order 1 < 3 < 4 < 10, got %d, %d, %d, %d", ord1, ord3, ord4, ord10)
+	}
+}
+
+func TestBuildTMDBRequestAndQueryCleaning(t *testing.T) {
+	if got := stripSeasonSuffix("Loki Season 1"); got != "Loki" {
+		t.Fatalf("stripSeasonSuffix = %q, want Loki", got)
+	}
+	if got := stripSeasonSuffix("Black Widow BluRay 1080p"); got != "Black Widow" {
+		t.Fatalf("stripSeasonSuffix = %q, want Black Widow", got)
+	}
+
+	reqV3, err := buildTMDBRequest(context.Background(), "abc123v3key", "https://api.themoviedb.org/3/search/movie", url.Values{"query": {"Dune"}})
+	if err != nil {
+		t.Fatalf("v3 request: %v", err)
+	}
+	if reqV3.URL.Query().Get("api_key") != "abc123v3key" {
+		t.Fatalf("expected api_key query param for v3 key")
+	}
+
+	reqV4, err := buildTMDBRequest(context.Background(), "eyJhbGciOiJIUzI1NiJ9.payload.sig", "https://api.themoviedb.org/3/search/movie", url.Values{"query": {"Dune"}})
+	if err != nil {
+		t.Fatalf("v4 request: %v", err)
+	}
+	if reqV4.Header.Get("Authorization") != "Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig" {
+		t.Fatalf("expected Bearer Authorization header for v4 token")
+	}
+	if reqV4.URL.Query().Get("api_key") != "" {
+		t.Fatalf("did not expect api_key query param for v4 Bearer token")
 	}
 }
