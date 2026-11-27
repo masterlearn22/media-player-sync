@@ -24,11 +24,21 @@ export type DisplayMediaEntry = SeriesGroup | MovieEntry;
  * while preserving the exact position of the first episode in the sorted input list.
  */
 export function groupMediaItems(items: MediaItem[]): DisplayMediaEntry[] {
+  const titleCounts = new Map<string, number>();
+  for (const item of items) {
+    const key = `${item.collection_id ?? 'lib'}:${item.title.trim().toLowerCase()}`;
+    titleCounts.set(key, (titleCounts.get(key) ?? 0) + 1);
+  }
+
   const entries: DisplayMediaEntry[] = [];
   const seriesMap = new Map<string, SeriesGroup>();
 
   for (const item of items) {
-    if (item.season_number == null) {
+    const normTitle = item.title.trim().toLowerCase();
+    const mapKey = `${item.collection_id ?? 'lib'}:${normTitle}`;
+    const isMultiPart = item.season_number != null || (titleCounts.get(mapKey) ?? 0) >= 2;
+
+    if (!isMultiPart) {
       entries.push({
         kind: 'movie',
         key: `movie-${item.id}`,
@@ -37,8 +47,6 @@ export function groupMediaItems(items: MediaItem[]): DisplayMediaEntry[] {
       continue;
     }
 
-    const normTitle = item.title.trim().toLowerCase();
-    const mapKey = `${item.collection_id ?? 'lib'}:${normTitle}`;
     let group = seriesMap.get(mapKey);
 
     if (!group) {
