@@ -8,9 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"cinevault/backend/internal/database"
 	"github.com/fsnotify/fsnotify"
@@ -281,7 +284,11 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (ScanSummary
 		}
 
 		var collectionID *int64
-		if colName := inferCollectionName(lib.FolderPath, cleanPath, parsed); colName != "" {
+		colName, chronoOrder, folderYear := inferCollectionAndOrder(lib.FolderPath, cleanPath, parsed)
+		if parsed.Year == nil && folderYear != nil {
+			parsed.Year = folderYear
+		}
+		if colName != "" {
 			if col, err := s.store.GetOrCreateCollection(colName, ""); err == nil {
 				collectionID = &col.ID
 			}
@@ -291,18 +298,19 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (ScanSummary
 		localBackdrop := FindLocalBackdropFile(cleanPath)
 
 		item := database.MediaItem{
-			LibraryID:       libraryID,
-			CollectionID:    collectionID,
-			Title:           parsed.Title,
-			ReleaseYear:     parsed.Year,
-			SeasonNumber:    parsed.Season,
-			EpisodeNumber:   parsed.Episode,
-			FilePath:        cleanPath,
-			FileSizeBytes:   info.Size(),
-			ContainerFormat: container,
-			VideoCodec:      probe.VideoCodec,
-			AudioCodec:      probe.AudioCodec,
-			DurationSec:     probe.DurationSec,
+			LibraryID:          libraryID,
+			CollectionID:       collectionID,
+			Title:              parsed.Title,
+			ReleaseYear:        parsed.Year,
+			ChronologicalOrder: chronoOrder,
+			SeasonNumber:       parsed.Season,
+			EpisodeNumber:      parsed.Episode,
+			FilePath:           cleanPath,
+			FileSizeBytes:      info.Size(),
+			ContainerFormat:    container,
+			VideoCodec:         probe.VideoCodec,
+			AudioCodec:         probe.AudioCodec,
+			DurationSec:        probe.DurationSec,
 		}
 
 		mediaID, err := s.store.UpsertMediaItem(item)
@@ -403,35 +411,166 @@ func collectSubFiles(dir string) []string {
 	return out
 }
 
-func inferCollectionName(libraryRoot, filePath string, parsed ParsedFilename) string {
-	if parsed.IsSeries && parsed.Title != "" {
-		return parsed.Title
-	}
-
+func inferCollectionAndOrder(libraryRoot, filePath string, parsed ParsedFilename) (collectionName string, chronoOrder int, folderYear *int) {
 	rel, err := filepath.Rel(libraryRoot, filePath)
 	if err != nil {
-		return ""
-	}
-	parts := strings.Split(filepath.ToSlash(rel), "/")
-	// Example: LibraryRoot/Marvel Cinematic Universe/Iron Man (2008)/Iron.Man.2008.mp4
-	// or LibraryRoot/Marvel Cinematic Universe/Iron.Man.2008.mp4
-	if len(parts) >= 3 {
-		candidate := parts[0]
-		if !seasonDirRegex.MatchString(candidate) {
-			return cleanTitle(candidate)
+		if parsed.IsSeries {
+			return parsed.Title, computeChronoOrder(parsed.OrderPrefix, parsed.Season, parsed.Episode), nil
 		}
+		return "", computeChronoOrder(parsed.OrderPrefix, parsed.Season, parsed.Episode), nil
 	}
+
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	parentDir := ""
+	if len(parts) >= 2 {
+		parentDir = parts[len(parts)-2]
+	}
+
+	folderPrefix := 0
+	if parentDir != "" {
+		if seasonDirRegex.MatchString(parentDir) && len(parts) >= 3 {
+			parentDir = parts[len(parts)-3]
+		}
+		if n, _, ok := ExtractLeadingNumber(parentDir); ok {
+			folderPrefix = n
+		}
+		parentParsed := ParseFilename(parentDir + ".mp4")
+		folderYear = parentParsed.Year
+	}
+
+	orderPrefix := parsed.OrderPrefix
+	if orderPrefix == 0 {
+		orderPrefix = folderPrefix
+	}
+	chronoOrder = computeChronoOrder(orderPrefix, parsed.Season, parsed.Episode)
+
+	// Example: LibraryRoot/Fase 4 Era Baru/1 WandaVision (2021)/ep1.mp4 -> keep whole Fase 4 together!
+	if len(parts) >= 3 && !seasonDirRegex.MatchString(parts[0]) {
+		return cleanTitle(parts[0]), chronoOrder, folderYear
+	}
+
+	if parsed.IsSeries && parsed.Title != "" {
+		if len(parts) == 2 && !seasonDirRegex.MatchString(parts[0]) {
+			folderParsed := ParseFilename(parts[0] + ".mp4")
+			if folderParsed.Title != "" && !strings.EqualFold(folderParsed.Title, parsed.Title) {
+				return cleanTitle(parts[0]), chronoOrder, folderYear
+			}
+		}
+		return parsed.Title, chronoOrder, folderYear
+	}
+
 	if len(parts) == 2 {
 		folder := cleanTitle(parts[0])
 		if folder != "" && !strings.EqualFold(folder, parsed.Title) {
-			// Skip if folder is just "Title (2024)" matching the single movie title.
 			folderParsed := ParseFilename(parts[0] + ".mp4")
 			if !strings.EqualFold(folderParsed.Title, parsed.Title) {
-				return folder
+				return folder, chronoOrder, folderYear
 			}
 		}
 	}
-	return ""
+	return "", chronoOrder, folderYear
+}
+
+func computeChronoOrder(prefix int, season, episode *int) int {
+	if prefix <= 0 {
+		return 0
+	}
+	s := 0
+	e := 0
+	if season != nil && *season > 0 {
+		s = *season
+	}
+	if episode != nil && *episode > 0 {
+		e = *episode
+	}
+	return prefix*10000 + s*100 + e
+}
+
+// AutoOrderCollection recomputes chronological ordering from filename/folder number prefixes and natural sorting.
+func (s *Scanner) AutoOrderCollection(collectionID int64) (database.CollectionDetail, error) {
+	detail, err := s.store.GetCollectionDetail(collectionID, "")
+	if err != nil {
+		return database.CollectionDetail{}, err
+	}
+
+	type scoredItem struct {
+		item  database.MediaItem
+		score int
+	}
+	scored := make([]scoredItem, 0, len(detail.Items))
+	for _, it := range detail.Items {
+		parsed := ParseFilename(filepath.Base(it.FilePath))
+		prefix := parsed.OrderPrefix
+		if prefix == 0 {
+			parent := filepath.Base(filepath.Dir(it.FilePath))
+			if n, _, ok := ExtractLeadingNumber(parent); ok {
+				prefix = n
+			} else if seasonDirRegex.MatchString(parent) {
+				grandParent := filepath.Base(filepath.Dir(filepath.Dir(it.FilePath)))
+				if n2, _, ok2 := ExtractLeadingNumber(grandParent); ok2 {
+					prefix = n2
+				}
+			}
+		}
+		score := computeChronoOrder(prefix, it.SeasonNumber, it.EpisodeNumber)
+		scored = append(scored, scoredItem{item: it, score: score})
+	}
+
+	sort.SliceStable(scored, func(i, j int) bool {
+		si, sj := scored[i].score, scored[j].score
+		if si > 0 && sj > 0 && si != sj {
+			return si < sj
+		}
+		if (si > 0) != (sj > 0) {
+			return si > 0
+		}
+		return naturalLessPath(scored[i].item.FilePath, scored[j].item.FilePath)
+	})
+
+	entries := make([]database.OrderEntry, 0, len(scored))
+	for idx, entry := range scored {
+		entries = append(entries, database.OrderEntry{
+			MediaID:            entry.item.ID,
+			ChronologicalOrder: idx + 1,
+		})
+	}
+
+	if err := s.store.UpdateCollectionOrder(collectionID, "chronological", entries); err != nil {
+		return database.CollectionDetail{}, err
+	}
+	return s.store.GetCollectionDetail(collectionID, "chronological")
+}
+
+func naturalLessPath(a, b string) bool {
+	ia, ib := 0, 0
+	for ia < len(a) && ib < len(b) {
+		ca, cb := rune(a[ia]), rune(b[ib])
+		if unicode.IsDigit(ca) && unicode.IsDigit(cb) {
+			ja := ia
+			for ja < len(a) && unicode.IsDigit(rune(a[ja])) {
+				ja++
+			}
+			jb := ib
+			for jb < len(b) && unicode.IsDigit(rune(b[jb])) {
+				jb++
+			}
+			na, _ := strconv.Atoi(a[ia:ja])
+			nb, _ := strconv.Atoi(b[ib:jb])
+			if na != nb {
+				return na < nb
+			}
+			ia, ib = ja, jb
+			continue
+		}
+		la := unicode.ToLower(ca)
+		lb := unicode.ToLower(cb)
+		if la != lb {
+			return la < lb
+		}
+		ia++
+		ib++
+	}
+	return len(a) < len(b)
 }
 
 func isRelevantFile(path string) bool {

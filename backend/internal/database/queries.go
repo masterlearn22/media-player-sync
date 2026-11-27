@@ -4,8 +4,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // ErrNotFound is returned when a requested entity does not exist in SQLite.
@@ -225,6 +228,25 @@ func (s *Store) GetCollectionDetail(id int64, sortOverride string) (CollectionDe
 		return CollectionDetail{}, err
 	}
 
+	if mode == "alphabetical" {
+		sort.SliceStable(items, func(i, j int) bool {
+			if items[i].Title != items[j].Title {
+				return naturalLess(items[i].Title, items[j].Title)
+			}
+			si := derefInt(items[i].SeasonNumber)
+			sj := derefInt(items[j].SeasonNumber)
+			if si != sj {
+				return si < sj
+			}
+			ei := derefInt(items[i].EpisodeNumber)
+			ej := derefInt(items[j].EpisodeNumber)
+			if ei != ej {
+				return ei < ej
+			}
+			return naturalLess(items[i].FilePath, items[j].FilePath)
+		})
+	}
+
 	return CollectionDetail{
 		Collection: col,
 		Items:      items,
@@ -289,9 +311,13 @@ func (s *Store) UpsertMediaItem(item MediaItem) (int64, error) {
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
 		ON CONFLICT(file_path) DO UPDATE SET
 			library_id = excluded.library_id,
-			collection_id = COALESCE(media_items.collection_id, excluded.collection_id),
+			collection_id = COALESCE(excluded.collection_id, media_items.collection_id),
 			title = excluded.title,
 			release_year = COALESCE(excluded.release_year, media_items.release_year),
+			chronological_order = CASE
+				WHEN media_items.chronological_order = 0 THEN excluded.chronological_order
+				ELSE media_items.chronological_order
+			END,
 			season_number = COALESCE(excluded.season_number, media_items.season_number),
 			episode_number = COALESCE(excluded.episode_number, media_items.episode_number),
 			file_size_bytes = excluded.file_size_bytes,
@@ -758,6 +784,45 @@ func (s *Store) GetLibraryFileSnapshots(libraryID int64) (map[string]MediaFileSn
 		out[fp] = snap
 	}
 	return out, rows.Err()
+}
+
+func derefInt(p *int) int {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
+func naturalLess(a, b string) bool {
+	ia, ib := 0, 0
+	for ia < len(a) && ib < len(b) {
+		ca, cb := rune(a[ia]), rune(b[ib])
+		if unicode.IsDigit(ca) && unicode.IsDigit(cb) {
+			ja := ia
+			for ja < len(a) && unicode.IsDigit(rune(a[ja])) {
+				ja++
+			}
+			jb := ib
+			for jb < len(b) && unicode.IsDigit(rune(b[jb])) {
+				jb++
+			}
+			na, _ := strconv.Atoi(a[ia:ja])
+			nb, _ := strconv.Atoi(b[ib:jb])
+			if na != nb {
+				return na < nb
+			}
+			ia, ib = ja, jb
+			continue
+		}
+		la := unicode.ToLower(ca)
+		lb := unicode.ToLower(cb)
+		if la != lb {
+			return la < lb
+		}
+		ia++
+		ib++
+	}
+	return len(a) < len(b)
 }
 
 func nullString(s string) sql.NullString {
