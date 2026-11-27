@@ -59,6 +59,28 @@ func TestParseFilenameMoviesAndSeries(t *testing.T) {
 			title:    "My Vacation Clip",
 			hasYear:  false,
 		},
+		{
+			name:     "hyphenated movie with leading order prefix",
+			filename: "4 Black-Widow-2021-BluRay-1727495464.mp4",
+			title:    "Black Widow",
+			year:     2021,
+			hasYear:  true,
+		},
+		{
+			name:     "hyphenated movie with double-digit prefix",
+			filename: "10 Doctor-Strange-In-The-Multiverse-Of-Madness-2022.mp4",
+			title:    "Doctor Strange In The Multiverse Of Madness",
+			year:     2022,
+			hasYear:  true,
+		},
+		{
+			name:     "long Season X Episode Y format",
+			filename: "WandaVision - Season 1 Episode 1.mp4",
+			title:    "WandaVision",
+			isSeries: true,
+			season:   1,
+			episode:  1,
+		},
 	}
 
 	for _, tc := range tests {
@@ -103,5 +125,31 @@ func TestParseSubtitleMeta(t *testing.T) {
 	_, _, _, ok = ParseSubtitleMeta("Dune.2021", "OtherMovie.en.srt")
 	if ok {
 		t.Fatalf("expected non-matching subtitle to return false")
+	}
+}
+
+func TestInferCollectionAndPrefixOrder(t *testing.T) {
+	root := `D:\Film\Marvel Cinematic Universe`
+
+	wanda := ParseFilename("WandaVision - Season 1 Episode 1.mp4")
+	col1, ord1, yr1 := inferCollectionAndOrder(root, `D:\Film\Marvel Cinematic Universe\Fase 4 Era Baru\1 WandaVision (2021)\WandaVision - Season 1 Episode 1.mp4`, wanda)
+
+	loki := ParseFilename("Loki.S01E01.mkv")
+	col3, ord3, _ := inferCollectionAndOrder(root, `D:\Film\Marvel Cinematic Universe\Fase 4 Era Baru\3 Loki Season 1 (2021)\Loki.S01E01.mkv`, loki)
+
+	bw := ParseFilename("4 Black-Widow-2021-BluRay-1727495464.mp4")
+	col4, ord4, _ := inferCollectionAndOrder(root, `D:\Film\Marvel Cinematic Universe\Fase 4 Era Baru\4 Black-Widow-2021-BluRay-1727495464.mp4`, bw)
+
+	ds := ParseFilename("10 Doctor-Strange-In-The-Multiverse-Of-Madness-2022.mp4")
+	col10, ord10, _ := inferCollectionAndOrder(root, `D:\Film\Marvel Cinematic Universe\Fase 4 Era Baru\10 Doctor-Strange-In-The-Multiverse-Of-Madness-2022.mp4`, ds)
+
+	if col1 != "Fase 4 Era Baru" || col3 != "Fase 4 Era Baru" || col4 != "Fase 4 Era Baru" || col10 != "Fase 4 Era Baru" {
+		t.Fatalf("expected all items grouped in Fase 4 Era Baru, got %q %q %q %q", col1, col3, col4, col10)
+	}
+	if yr1 == nil || *yr1 != 2021 {
+		t.Fatalf("expected inherited year 2021 from parent folder, got %v", yr1)
+	}
+	if !(ord1 < ord3 && ord3 < ord4 && ord4 < ord10) {
+		t.Fatalf("expected strict chronological order 1 < 3 < 4 < 10, got %d, %d, %d, %d", ord1, ord3, ord4, ord10)
 	}
 }

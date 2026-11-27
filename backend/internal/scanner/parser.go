@@ -9,21 +9,25 @@ import (
 
 // ParsedFilename represents structured metadata extracted from a media filename.
 type ParsedFilename struct {
-	Title         string
-	Year          *int
-	Season        *int
-	Episode       *int
-	IsSeries      bool
-	Extension     string
+	Title       string
+	Year        *int
+	Season      *int
+	Episode     *int
+	OrderPrefix int
+	IsSeries    bool
+	Extension   string
 }
 
 var (
-	// Series pattern from PRD: ^(?P<title>.+?)[\.\s]+S(?P<season>\d{1,2})E(?P<episode>\d{1,2})
-	seriesRegex = regexp.MustCompile(`(?i)^(?P<title>.+?)[\.\s_-]+S(?P<season>\d{1,2})E(?P<episode>\d{1,2})`)
-	// Movie pattern from PRD: ^(?P<title>.+?)[\.\s\(]+(?P<year>(?:19|20)\d{2})[\.\s\)]*
-	movieRegex = regexp.MustCompile(`^(?P<title>.+?)[\.\s\(]+(?P<year>(?:19|20)\d{2})[\.\s\)]*`)
-	// Trailing year inside series title e.g. "Doctor Who 2005"
-	trailingYearRegex = regexp.MustCompile(`^(?P<title>.+?)[\.\s\(]+(?P<year>(?:19|20)\d{2})[\.\s\)]*$`)
+	// Leading chronological/order prefix e.g. "1 WandaVision", "04 Black-Widow", "16 The-Guardians..."
+	leadingNumberRegex = regexp.MustCompile(`^\s*(?P<num>\d{1,4})[\.\s_-]+(?P<rest>.+)$`)
+	// Series patterns: S01E01, Season 1 Episode 1, or Episode 1
+	seriesRegex      = regexp.MustCompile(`(?i)^(?P<title>.+?)[\.\s_-]+S(?P<season>\d{1,2})[\.\s_-]*E(?P<episode>\d{1,2})`)
+	longSeriesRegex  = regexp.MustCompile(`(?i)^(?P<title>.+?)[\.\s_-]+Season[\.\s_-]+(?P<season>\d{1,2})[\.\s_-]+Episode[\.\s_-]+(?P<episode>\d{1,2})`)
+	episodeOnlyRegex = regexp.MustCompile(`(?i)^(?P<title>.+?)[\.\s_-]+(?:Episode|Ep)[\.\s_-]*(?P<episode>\d{1,3})\b`)
+	// Movie pattern: title + separator + release year (supports dots, spaces, parens, underscores, hyphens)
+	movieRegex        = regexp.MustCompile(`^(?P<title>.+?)[\.\s\(_-]+(?P<year>(?:19|20)\d{2})(?:[\.\s\)\-_]|$)`)
+	trailingYearRegex = regexp.MustCompile(`^(?P<title>.+?)[\.\s\(_-]+(?P<year>(?:19|20)\d{2})[\.\s\)\-_]*$`)
 )
 
 // SupportedVideoExtensions maps lowercase video file extensions to canonical container names.
@@ -72,7 +76,20 @@ var languageNames = map[string]string{
 	"may": "Malay",
 }
 
-// ParseFilename extracts title, release year, and series season/episode from a video filename.
+// ExtractLeadingNumber extracts a leading sequence index (< 1900 so years are excluded) from a file or folder name.
+func ExtractLeadingNumber(raw string) (int, string, bool) {
+	m := leadingNumberRegex.FindStringSubmatch(strings.TrimSpace(raw))
+	if len(m) == 0 {
+		return 0, raw, false
+	}
+	n, err := strconv.Atoi(m[leadingNumberRegex.SubexpIndex("num")])
+	if err != nil || n <= 0 || n >= 1900 {
+		return 0, raw, false
+	}
+	return n, m[leadingNumberRegex.SubexpIndex("rest")], true
+}
+
+// ParseFilename extracts title, release year, series season/episode, and optional leading index from a video filename.
 func ParseFilename(filename string) ParsedFilename {
 	ext := strings.ToLower(filepath.Ext(filename))
 	stem := strings.TrimSuffix(filepath.Base(filename), filepath.Ext(filename))
@@ -81,30 +98,49 @@ func ParseFilename(filename string) ParsedFilename {
 		container = strings.TrimPrefix(ext, ".")
 	}
 
-	if m := seriesRegex.FindStringSubmatch(stem); len(m) > 0 {
-		rawTitle := cleanTitle(m[seriesRegex.SubexpIndex("title")])
-		season, _ := strconv.Atoi(m[seriesRegex.SubexpIndex("season")])
-		episode, _ := strconv.Atoi(m[seriesRegex.SubexpIndex("episode")])
+	orderPrefix, workStem, hasPrefix := ExtractLeadingNumber(stem)
+	if !hasPrefix {
+		orderPrefix = 0
+		workStem = stem
+	}
 
-		var yearPtr *int
-		if ym := trailingYearRegex.FindStringSubmatch(rawTitle); len(ym) > 0 {
-			if y, err := strconv.Atoi(ym[trailingYearRegex.SubexpIndex("year")]); err == nil {
-				yearPtr = &y
-				rawTitle = cleanTitle(ym[trailingYearRegex.SubexpIndex("title")])
+	for _, re := range []*regexp.Regexp{seriesRegex, longSeriesRegex} {
+		if m := re.FindStringSubmatch(workStem); len(m) > 0 {
+			rawTitle := cleanTitle(m[re.SubexpIndex("title")])
+			season, _ := strconv.Atoi(m[re.SubexpIndex("season")])
+			episode, _ := strconv.Atoi(m[re.SubexpIndex("episode")])
+			rawTitle, yearPtr := extractTrailingYear(rawTitle)
+
+			return ParsedFilename{
+				Title:       rawTitle,
+				Year:        yearPtr,
+				Season:      &season,
+				Episode:     &episode,
+				OrderPrefix: orderPrefix,
+				IsSeries:    true,
+				Extension:   container,
 			}
-		}
-
-		return ParsedFilename{
-			Title:     rawTitle,
-			Year:      yearPtr,
-			Season:    &season,
-			Episode:   &episode,
-			IsSeries:  true,
-			Extension: container,
 		}
 	}
 
-	if m := movieRegex.FindStringSubmatch(stem); len(m) > 0 {
+	if m := episodeOnlyRegex.FindStringSubmatch(workStem); len(m) > 0 {
+		rawTitle := cleanTitle(m[episodeOnlyRegex.SubexpIndex("title")])
+		season := 1
+		episode, _ := strconv.Atoi(m[episodeOnlyRegex.SubexpIndex("episode")])
+		rawTitle, yearPtr := extractTrailingYear(rawTitle)
+
+		return ParsedFilename{
+			Title:       rawTitle,
+			Year:        yearPtr,
+			Season:      &season,
+			Episode:     &episode,
+			OrderPrefix: orderPrefix,
+			IsSeries:    true,
+			Extension:   container,
+		}
+	}
+
+	if m := movieRegex.FindStringSubmatch(workStem); len(m) > 0 {
 		title := cleanTitle(m[movieRegex.SubexpIndex("title")])
 		yearVal, err := strconv.Atoi(m[movieRegex.SubexpIndex("year")])
 		var yearPtr *int
@@ -112,18 +148,29 @@ func ParseFilename(filename string) ParsedFilename {
 			yearPtr = &yearVal
 		}
 		return ParsedFilename{
-			Title:     title,
-			Year:      yearPtr,
-			IsSeries:  false,
-			Extension: container,
+			Title:       title,
+			Year:        yearPtr,
+			OrderPrefix: orderPrefix,
+			IsSeries:    false,
+			Extension:   container,
 		}
 	}
 
 	return ParsedFilename{
-		Title:     cleanTitle(stem),
-		IsSeries:  false,
-		Extension: container,
+		Title:       cleanTitle(workStem),
+		OrderPrefix: orderPrefix,
+		IsSeries:    false,
+		Extension:   container,
 	}
+}
+
+func extractTrailingYear(title string) (string, *int) {
+	if ym := trailingYearRegex.FindStringSubmatch(title); len(ym) > 0 {
+		if y, err := strconv.Atoi(ym[trailingYearRegex.SubexpIndex("year")]); err == nil {
+			return cleanTitle(ym[trailingYearRegex.SubexpIndex("title")]), &y
+		}
+	}
+	return title, nil
 }
 
 // ParseSubtitleMeta infers language code and human-readable label for an external subtitle matching videoStem.
@@ -182,7 +229,7 @@ func ParseSubtitleMeta(videoStem, subFilename string) (language, label, format s
 }
 
 func cleanTitle(raw string) string {
-	s := strings.NewReplacer(".", " ", "_", " ").Replace(raw)
+	s := strings.NewReplacer(".", " ", "_", " ", "-", " ").Replace(raw)
 	s = strings.TrimSpace(s)
 	s = strings.TrimRight(s, "-([ ")
 	s = strings.Join(strings.Fields(s), " ")
