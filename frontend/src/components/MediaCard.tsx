@@ -8,6 +8,8 @@ interface MediaCardProps {
   onSelect: (item: MediaItem) => void;
   showRemainingBadge?: boolean;
   indexBadge?: number;
+  topRightBadge?: string;
+  subtitleOverride?: string;
   compact?: boolean;
 }
 
@@ -16,12 +18,15 @@ export function MediaCard({
   onSelect,
   showRemainingBadge = false,
   indexBadge,
+  topRightBadge,
+  subtitleOverride,
   compact = false,
 }: MediaCardProps) {
   const poster = resolveAssetUrl(item.poster_url);
   const progressPct = getProgressPercent(item);
   const remaining = formatRemainingMinutes(item);
-  const badgeLabel = formatEpisodeLabel(item);
+  const badgeLabel = subtitleOverride ?? formatEpisodeLabel(item);
+  const cornerRightBadge = topRightBadge ?? (showRemainingBadge ? remaining : '');
 
   return (
     <button
@@ -66,9 +71,9 @@ export function MediaCard({
           </span>
         )}
 
-        {showRemainingBadge && remaining && (
+        {cornerRightBadge && (
           <span className="absolute top-2 right-2 rounded bg-[#111110]/90 border border-[#2A2A27] px-1.5 py-0.5 text-[11px] font-mono text-[#F5F5F3]">
-            {remaining}
+            {cornerRightBadge}
           </span>
         )}
 
