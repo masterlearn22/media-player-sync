@@ -214,10 +214,10 @@ func (s *Store) GetCollectionDetail(id int64, sortOverride string) (CollectionDe
 		mode = sortOverride
 	}
 
-	orderClause := "COALESCE(m.release_year, 9999) ASC, COALESCE(m.season_number, 0) ASC, COALESCE(m.episode_number, 0) ASC, m.title ASC"
+	orderClause := "COALESCE(m.release_year, 9999) ASC, CASE WHEN m.chronological_order > 0 THEN 0 ELSE 1 END ASC, m.chronological_order ASC, m.title ASC, COALESCE(m.season_number, 0) ASC, COALESCE(m.episode_number, 0) ASC"
 	switch mode {
 	case "chronological":
-		orderClause = "CASE WHEN m.chronological_order > 0 THEN 0 ELSE 1 END ASC, m.chronological_order ASC, COALESCE(m.release_year, 9999) ASC, COALESCE(m.season_number, 0) ASC, COALESCE(m.episode_number, 0) ASC, m.title ASC"
+		orderClause = "CASE WHEN m.chronological_order > 0 THEN 0 ELSE 1 END ASC, m.chronological_order ASC, COALESCE(m.release_year, 9999) ASC, m.title ASC, COALESCE(m.season_number, 0) ASC, COALESCE(m.episode_number, 0) ASC"
 	case "alphabetical":
 		orderClause = "m.title ASC, COALESCE(m.season_number, 0) ASC, COALESCE(m.episode_number, 0) ASC"
 	}
