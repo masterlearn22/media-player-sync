@@ -213,6 +213,7 @@ func (e *Engine) Handler() http.Handler {
 	mux.HandleFunc("POST /api/collections", e.handleCreateCollection)
 	mux.HandleFunc("GET /api/collections/{id}", e.handleGetCollection)
 	mux.HandleFunc("PATCH /api/collections/{id}/order", e.handleOrderCollection)
+	mux.HandleFunc("POST /api/collections/{id}/auto-order", e.handleAutoOrderCollection)
 	mux.HandleFunc("PATCH /api/collections/{id}/media", e.handleAssignCollectionMedia)
 
 	mux.HandleFunc("POST /api/progress", e.handleUpsertProgress)
@@ -550,6 +551,23 @@ func (e *Engine) handleOrderCollection(w http.ResponseWriter, r *http.Request) {
 	}
 	detail, err := e.Store.GetCollectionDetail(id, body.SortMode)
 	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, detail)
+}
+
+func (e *Engine) handleAutoOrderCollection(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseID(w, r.PathValue("id"))
+	if !ok {
+		return
+	}
+	detail, err := e.Scanner.AutoOrderCollection(id)
+	if err != nil {
+		if errors.Is(err, database.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "collection not found")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
