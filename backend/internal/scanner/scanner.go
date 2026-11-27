@@ -1,0 +1,432 @@
+package scanner
+
+import (
+	"context"
+	"fmt"
+	"io/fs"
+	"log"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"cinevault/backend/internal/database"
+	"github.com/fsnotify/fsnotify"
+)
+
+var seasonDirRegex = regexp.MustCompile(`(?i)^season\s*\d+$|^s\d{1,2}$|^specials$`)
+
+// Scanner scans library directories, extracts media/subtitle metadata, and watches for changes.
+type Scanner struct {
+	store          *database.Store
+	posterCacheDir string
+
+	mu       sync.Mutex
+	scanning map[int64]bool
+	watcher  *fsnotify.Watcher
+	watched  map[string]int64
+}
+
+// ScanSummary describes the result of scanning a library directory.
+type ScanSummary struct {
+	LibraryID   int64 `json:"library_id"`
+	Scanned     int   `json:"scanned"`
+	Subtitles   int   `json:"subtitles"`
+	Unavailable bool  `json:"unavailable"`
+}
+
+// New creates a Scanner backed by Store and a local poster cache directory.
+func New(store *database.Store, posterCacheDir string) *Scanner {
+	return &Scanner{
+		store:          store,
+		posterCacheDir: posterCacheDir,
+		scanning:       make(map[int64]bool),
+		watched:        make(map[string]int64),
+	}
+}
+
+// StartWatcher runs a recursive fsnotify watcher across registered libraries until ctx is cancelled.
+func (s *Scanner) StartWatcher(ctx context.Context) error {
+	w, err := fsnotify.NewWatcher()
+	if err != nil {
+		return fmt.Errorf("create fsnotify watcher: %w", err)
+	}
+	s.mu.Lock()
+	s.watcher = w
+	s.mu.Unlock()
+
+	if err := s.RefreshWatches(); err != nil {
+		log.Printf("scanner: initial watch refresh warning: %v", err)
+	}
+
+	go func() {
+		defer func() {
+			_ = w.Close()
+		}()
+
+		pending := make(map[int64]time.Time)
+		ticker := time.NewTicker(1500 * time.Millisecond)
+		defer ticker.Stop()
+
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case ev, ok := <-w.Events:
+				if !ok {
+					return
+				}
+				if ev.Op&(fsnotify.Create|fsnotify.Remove|fsnotify.Rename|fsnotify.Write) == 0 {
+					continue
+				}
+				if ev.Op&fsnotify.Create != 0 {
+					if info, err := os.Stat(ev.Name); err == nil && info.IsDir() {
+						_ = s.addWatchRecursive(ev.Name, s.findLibraryIDForPath(ev.Name))
+					}
+				}
+				if libID := s.findLibraryIDForPath(ev.Name); libID > 0 {
+					if isRelevantFile(ev.Name) || ev.Op&(fsnotify.Create|fsnotify.Remove|fsnotify.Rename) != 0 {
+						pending[libID] = time.Now()
+					}
+				}
+			case err, ok := <-w.Errors:
+				if !ok {
+					return
+				}
+				log.Printf("scanner watcher error: %v", err)
+			case now := <-ticker.C:
+				for libID, at := range pending {
+					if now.Sub(at) >= 2*time.Second {
+						delete(pending, libID)
+						go func(id int64) {
+							if _, err := s.ScanLibrary(ctx, id); err != nil {
+								log.Printf("scanner watch rescan library %d error: %v", id, err)
+							}
+						}(libID)
+					}
+				}
+			}
+		}
+	}()
+
+	return nil
+}
+
+// RefreshWatches ensures all existing library roots and subdirectories are registered with fsnotify.
+func (s *Scanner) RefreshWatches() error {
+	s.mu.Lock()
+	w := s.watcher
+	s.mu.Unlock()
+	if w == nil {
+		return nil
+	}
+
+	libs, err := s.store.ListLibraries()
+	if err != nil {
+		return err
+	}
+	for _, lib := range libs {
+		if info, err := os.Stat(lib.FolderPath); err == nil && info.IsDir() {
+			_ = s.addWatchRecursive(lib.FolderPath, lib.ID)
+		}
+	}
+	return nil
+}
+
+func (s *Scanner) addWatchRecursive(root string, libID int64) error {
+	if libID == 0 {
+		return nil
+	}
+	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return nil
+		}
+		clean := filepath.Clean(path)
+		s.mu.Lock()
+		_, already := s.watched[clean]
+		w := s.watcher
+		if !already && w != nil {
+			if addErr := w.Add(clean); addErr == nil {
+				s.watched[clean] = libID
+			}
+		}
+		s.mu.Unlock()
+		return nil
+	})
+}
+
+func (s *Scanner) findLibraryIDForPath(path string) int64 {
+	clean := filepath.Clean(path)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var bestPrefix string
+	var bestID int64
+	for dir, id := range s.watched {
+		if clean == dir || strings.HasPrefix(strings.ToLower(clean), strings.ToLower(dir)+string(filepath.Separator)) {
+			if len(dir) > len(bestPrefix) {
+				bestPrefix = dir
+				bestID = id
+			}
+		}
+	}
+	return bestID
+}
+
+// ScanAll scans every registered media library sequentially.
+func (s *Scanner) ScanAll(ctx context.Context) ([]ScanSummary, error) {
+	libs, err := s.store.ListLibraries()
+	if err != nil {
+		return nil, err
+	}
+	summaries := make([]ScanSummary, 0, len(libs))
+	for _, lib := range libs {
+		sum, err := s.ScanLibrary(ctx, lib.ID)
+		if err != nil {
+			return summaries, err
+		}
+		summaries = append(summaries, sum)
+	}
+	return summaries, nil
+}
+
+// ScanLibrary recursively scans a single library folder, preserving watch progress on missing drives.
+func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (ScanSummary, error) {
+	s.mu.Lock()
+	if s.scanning[libraryID] {
+		s.mu.Unlock()
+		return ScanSummary{LibraryID: libraryID}, nil
+	}
+	s.scanning[libraryID] = true
+	s.mu.Unlock()
+
+	defer func() {
+		s.mu.Lock()
+		delete(s.scanning, libraryID)
+		s.mu.Unlock()
+	}()
+
+	lib, err := s.store.GetLibrary(libraryID)
+	if err != nil {
+		return ScanSummary{}, err
+	}
+
+	rootInfo, statErr := os.Stat(lib.FolderPath)
+	if statErr != nil || !rootInfo.IsDir() {
+		// External drive disconnected or path temporarily unreachable: preserve watch_progress!
+		if err := s.store.MarkLibraryPathsAvailability(libraryID, map[string]struct{}{}); err != nil {
+			return ScanSummary{}, err
+		}
+		return ScanSummary{LibraryID: libraryID, Unavailable: true}, nil
+	}
+
+	_ = s.addWatchRecursive(lib.FolderPath, lib.ID)
+	tmdbKey, _ := s.store.GetSetting("tmdb_api_key")
+
+	type dirEntryIndex struct {
+		subFiles []string
+	}
+	dirSubsCache := make(map[string]dirEntryIndex)
+
+	seenPaths := make(map[string]struct{})
+	summary := ScanSummary{LibraryID: libraryID}
+
+	walkErr := filepath.WalkDir(lib.FolderPath, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
+
+		if d.IsDir() {
+			return nil
+		}
+
+		ext := strings.ToLower(filepath.Ext(d.Name()))
+		container, isVideo := SupportedVideoExtensions[ext]
+		if !isVideo {
+			return nil
+		}
+
+		cleanPath := filepath.Clean(path)
+		seenPaths[cleanPath] = struct{}{}
+
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+
+		parsed := ParseFilename(d.Name())
+		if parsed.Extension != "" {
+			container = parsed.Extension
+		}
+
+		probe := ProbeMedia(ctx, cleanPath)
+
+		var collectionID *int64
+		if colName := inferCollectionName(lib.FolderPath, cleanPath, parsed); colName != "" {
+			if col, err := s.store.GetOrCreateCollection(colName, ""); err == nil {
+				collectionID = &col.ID
+			}
+		}
+
+		localPoster := FindLocalPosterFile(cleanPath)
+		localBackdrop := FindLocalBackdropFile(cleanPath)
+
+		item := database.MediaItem{
+			LibraryID:       libraryID,
+			CollectionID:    collectionID,
+			Title:           parsed.Title,
+			ReleaseYear:     parsed.Year,
+			SeasonNumber:    parsed.Season,
+			EpisodeNumber:   parsed.Episode,
+			FilePath:        cleanPath,
+			FileSizeBytes:   info.Size(),
+			ContainerFormat: container,
+			VideoCodec:      probe.VideoCodec,
+			AudioCodec:      probe.AudioCodec,
+			DurationSec:     probe.DurationSec,
+		}
+
+		mediaID, err := s.store.UpsertMediaItem(item)
+		if err != nil {
+			log.Printf("scanner: upsert %q failed: %v", cleanPath, err)
+			return nil
+		}
+		summary.Scanned++
+
+		var posterURL, backdropURL, overview string
+		if localPoster != "" {
+			posterURL = fmt.Sprintf("/api/media/%d/poster", mediaID)
+		}
+		if localBackdrop != "" {
+			backdropURL = fmt.Sprintf("/api/media/%d/backdrop", mediaID)
+		}
+
+		if tmdbKey != "" && (posterURL == "" || overview == "") {
+			meta, err := FetchTMDBMetadata(ctx, tmdbKey, s.posterCacheDir, parsed.Title, parsed.Year, parsed.IsSeries)
+			if err == nil {
+				if posterURL == "" {
+					posterURL = meta.PosterURL
+				}
+				if backdropURL == "" {
+					backdropURL = meta.BackdropURL
+				}
+				overview = meta.Overview
+				if collectionID == nil && meta.CollectionName != "" {
+					if col, cErr := s.store.GetOrCreateCollection(meta.CollectionName, posterURL); cErr == nil {
+						collectionID = &col.ID
+					}
+				}
+			}
+		}
+
+		if posterURL != "" || backdropURL != "" || overview != "" {
+			_ = s.store.UpdateMediaEnrichment(mediaID, posterURL, backdropURL, overview, collectionID)
+		}
+
+		// Discover matching external subtitle files in the same directory or ./Subs subdirectory.
+		videoDir := filepath.Dir(cleanPath)
+		videoStem := strings.TrimSuffix(filepath.Base(cleanPath), filepath.Ext(cleanPath))
+
+		if _, ok := dirSubsCache[videoDir]; !ok {
+			dirSubsCache[videoDir] = dirEntryIndex{subFiles: collectSubFiles(videoDir)}
+		}
+
+		subs := make([]database.Subtitle, 0)
+		for _, subPath := range dirSubsCache[videoDir].subFiles {
+			lang, label, format, matches := ParseSubtitleMeta(videoStem, filepath.Base(subPath))
+			if !matches {
+				continue
+			}
+			subs = append(subs, database.Subtitle{
+				MediaID:  mediaID,
+				Language: lang,
+				Label:    label,
+				FilePath: subPath,
+				Format:   format,
+			})
+		}
+
+		if err := s.store.ReplaceSubtitlesForMedia(mediaID, subs); err == nil {
+			summary.Subtitles += len(subs)
+		}
+
+		return nil
+	})
+	if walkErr != nil {
+		return summary, walkErr
+	}
+
+	if err := s.store.MarkLibraryPathsAvailability(libraryID, seenPaths); err != nil {
+		return summary, err
+	}
+	_ = s.store.UpdateLibraryScannedAt(libraryID, time.Now().UTC())
+	return summary, nil
+}
+
+func collectSubFiles(dir string) []string {
+	out := make([]string, 0)
+	searchDirs := []string{dir, filepath.Join(dir, "Subs"), filepath.Join(dir, "Subtitles")}
+	for _, d := range searchDirs {
+		entries, err := os.ReadDir(d)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			ext := strings.ToLower(filepath.Ext(e.Name()))
+			if _, ok := SupportedSubtitleExtensions[ext]; ok {
+				out = append(out, filepath.Join(d, e.Name()))
+			}
+		}
+	}
+	return out
+}
+
+func inferCollectionName(libraryRoot, filePath string, parsed ParsedFilename) string {
+	if parsed.IsSeries && parsed.Title != "" {
+		return parsed.Title
+	}
+
+	rel, err := filepath.Rel(libraryRoot, filePath)
+	if err != nil {
+		return ""
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	// Example: LibraryRoot/Marvel Cinematic Universe/Iron Man (2008)/Iron.Man.2008.mp4
+	// or LibraryRoot/Marvel Cinematic Universe/Iron.Man.2008.mp4
+	if len(parts) >= 3 {
+		candidate := parts[0]
+		if !seasonDirRegex.MatchString(candidate) {
+			return cleanTitle(candidate)
+		}
+	}
+	if len(parts) == 2 {
+		folder := cleanTitle(parts[0])
+		if folder != "" && !strings.EqualFold(folder, parsed.Title) {
+			// Skip if folder is just "Title (2024)" matching the single movie title.
+			folderParsed := ParseFilename(parts[0] + ".mp4")
+			if !strings.EqualFold(folderParsed.Title, parsed.Title) {
+				return folder
+			}
+		}
+	}
+	return ""
+}
+
+func isRelevantFile(path string) bool {
+	ext := strings.ToLower(filepath.Ext(path))
+	if _, ok := SupportedVideoExtensions[ext]; ok {
+		return true
+	}
+	_, ok := SupportedSubtitleExtensions[ext]
+	return ok
+}
