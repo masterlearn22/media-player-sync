@@ -1,0 +1,50 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    background-color: #111110;
+    color: #F5F5F3;
+  }
+
+  /* Crisp keyboard focus outline in Warm Gold (#C5A46D) without neon glow */
+  [data-nav-item]:focus,
+  [data-nav-item]:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible {
+    outline: 2px solid #C5A46D;
+    outline-offset: 2px;
+  }
+}
+
+/* Minimal dark cinema scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #111110;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2A2A27;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3A3A35;
+}
+
+/* Native HTML5 subtitle styling */
+video::cue {
+  background: rgba(17, 17, 16, 0.85);
+  color: #F5F5F3;
+  font-size: 1.05rem;
+  line-height: 1.4;
+}
