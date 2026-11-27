@@ -217,6 +217,7 @@ func (e *Engine) Handler() http.Handler {
 	mux.HandleFunc("PATCH /api/collections/{id}/media", e.handleAssignCollectionMedia)
 
 	mux.HandleFunc("POST /api/progress", e.handleUpsertProgress)
+	mux.HandleFunc("DELETE /api/progress/{mediaId}", e.handleDeleteProgress)
 	mux.HandleFunc("GET /api/search", e.handleSearch)
 	mux.HandleFunc("GET /api/settings", e.handleGetSettings)
 	mux.HandleFunc("PUT /api/settings", e.handlePutSettings)
@@ -622,6 +623,18 @@ func (e *Engine) handleUpsertProgress(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, progress)
+}
+
+func (e *Engine) handleDeleteProgress(w http.ResponseWriter, r *http.Request) {
+	mediaID, ok := parseID(w, r.PathValue("mediaId"))
+	if !ok {
+		return
+	}
+	if err := e.Store.DeleteWatchProgress(mediaID); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }
 
 func (e *Engine) handleSearch(w http.ResponseWriter, r *http.Request) {
