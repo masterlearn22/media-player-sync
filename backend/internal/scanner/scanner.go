@@ -81,13 +81,15 @@ func (s *Scanner) StartWatcher(ctx context.Context) error {
 				if ev.Op&(fsnotify.Create|fsnotify.Remove|fsnotify.Rename|fsnotify.Write) == 0 {
 					continue
 				}
+				isDirCreate := false
 				if ev.Op&fsnotify.Create != 0 {
 					if info, err := os.Stat(ev.Name); err == nil && info.IsDir() {
+						isDirCreate = true
 						_ = s.addWatchRecursive(ev.Name, s.findLibraryIDForPath(ev.Name))
 					}
 				}
 				if libID := s.findLibraryIDForPath(ev.Name); libID > 0 {
-					if isRelevantFile(ev.Name) || ev.Op&(fsnotify.Create|fsnotify.Remove|fsnotify.Rename) != 0 {
+					if isDirCreate || isRelevantFile(ev.Name) || ev.Op&(fsnotify.Remove|fsnotify.Rename) != 0 {
 						pending[libID] = time.Now()
 					}
 				}
@@ -224,6 +226,7 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (ScanSummary
 
 	_ = s.addWatchRecursive(lib.FolderPath, lib.ID)
 	tmdbKey, _ := s.store.GetSetting("tmdb_api_key")
+	existingSnapshots, _ := s.store.GetLibraryFileSnapshots(libraryID)
 
 	type dirEntryIndex struct {
 		subFiles []string
@@ -266,7 +269,16 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (ScanSummary
 			container = parsed.Extension
 		}
 
-		probe := ProbeMedia(ctx, cleanPath)
+		var probe ProbeInfo
+		if snap, ok := existingSnapshots[cleanPath]; ok && snap.FileSizeBytes == info.Size() && snap.DurationSec > 0 {
+			probe = ProbeInfo{
+				DurationSec: snap.DurationSec,
+				VideoCodec:  snap.VideoCodec,
+				AudioCodec:  snap.AudioCodec,
+			}
+		} else {
+			probe = ProbeMedia(ctx, cleanPath)
+		}
 
 		var collectionID *int64
 		if colName := inferCollectionName(lib.FolderPath, cleanPath, parsed); colName != "" {

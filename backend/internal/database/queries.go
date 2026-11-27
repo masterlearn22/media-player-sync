@@ -728,6 +728,38 @@ func (s *Store) queryMediaItems(query string, args ...any) ([]MediaItem, error) 
 	return items, rows.Err()
 }
 
+// MediaFileSnapshot holds lightweight cached probe info to skip redundant ffprobe runs on rescans.
+type MediaFileSnapshot struct {
+	FileSizeBytes int64
+	DurationSec   float64
+	VideoCodec    string
+	AudioCodec    string
+}
+
+// GetLibraryFileSnapshots returns existing file size and probe metadata keyed by file_path.
+func (s *Store) GetLibraryFileSnapshots(libraryID int64) (map[string]MediaFileSnapshot, error) {
+	rows, err := s.db.Query(
+		`SELECT file_path, file_size_bytes, duration_sec, COALESCE(video_codec, ''), COALESCE(audio_codec, '')
+		 FROM media_items WHERE library_id = ?`,
+		libraryID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make(map[string]MediaFileSnapshot)
+	for rows.Next() {
+		var fp string
+		var snap MediaFileSnapshot
+		if err := rows.Scan(&fp, &snap.FileSizeBytes, &snap.DurationSec, &snap.VideoCodec, &snap.AudioCodec); err != nil {
+			return nil, err
+		}
+		out[fp] = snap
+	}
+	return out, rows.Err()
+}
+
 func nullString(s string) sql.NullString {
 	if strings.TrimSpace(s) == "" {
 		return sql.NullString{}
