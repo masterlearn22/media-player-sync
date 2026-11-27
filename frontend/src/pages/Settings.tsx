@@ -245,7 +245,7 @@ export function Settings() {
       <section className="rounded-md border border-[#2A2A27] bg-[#1A1A18] p-5 space-y-3">
         <h2 className="text-sm font-semibold text-[#F5F5F3]">Posters & Metadata (Offline-First)</h2>
         <p className="text-xs text-[#9E9E98]">
-          CineVault automatically uses local poster.jpg files or extracts video frame thumbnails via FFmpeg. To fetch official movie posters and synopses, enter a free TMDB API Key (v3) or Read Access Token (v4) below and click Scan — all posters are cached locally afterward.
+          During scan, CineVault automatically searches the internet for movie &amp; series posters (no API key required) and caches them locally for offline playback, falling back to FFmpeg video frame thumbnails if offline. Optionally add a TMDB key below for higher-resolution TMDB backdrops &amp; collections.
         </p>
         <form onSubmit={handleSaveSettings} className="flex flex-col sm:flex-row gap-3">
           <input

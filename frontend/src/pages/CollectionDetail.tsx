@@ -1,7 +1,7 @@
-import { ArrowDown, ArrowLeft, ArrowUp, GripVertical, ListOrdered, Play } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, Film, GripVertical, ListOrdered, Play } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { MediaCard } from '../components/MediaCard';
-import { api } from '../services/api';
+import { api, resolveAssetUrl } from '../services/api';
 import type { AppRoute, CollectionDetail as CollectionDetailModel, MediaItem } from '../types/media';
 import { formatBytes, formatEpisodeLabel } from '../utils/format';
 
@@ -177,6 +177,20 @@ export function CollectionDetail({ collectionId, onNavigate }: CollectionDetailP
                 <span className="w-7 text-xs font-mono font-semibold text-[#C5A46D] shrink-0">
                   #{idx + 1}
                 </span>
+                <div className="h-12 w-8 shrink-0 overflow-hidden rounded border border-[#2A2A27] bg-[#111110]">
+                  {item.poster_url ? (
+                    <img
+                      src={resolveAssetUrl(item.poster_url)}
+                      alt={item.title}
+                      loading="lazy"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-[#9E9E98]">
+                      <Film className="h-3.5 w-3.5" />
+                    </div>
+                  )}
+                </div>
                 <div className="min-w-0">
                   <div className="text-sm font-medium text-[#F5F5F3] truncate">{item.title}</div>
                   <div className="text-xs text-[#9E9E98]">
