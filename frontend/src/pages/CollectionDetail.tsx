@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowLeft, ArrowUp, Film, GripVertical, ListOrdered, Play } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, Film, GripVertical, LayoutGrid, ListOrdered, Play } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { MediaCard } from '../components/MediaCard';
 import { api, resolveAssetUrl } from '../services/api';
@@ -13,6 +13,7 @@ interface CollectionDetailProps {
 export function CollectionDetail({ collectionId, onNavigate }: CollectionDetailProps) {
   const [detail, setDetail] = useState<CollectionDetailModel | null>(null);
   const [sortMode, setSortMode] = useState<'release' | 'chronological' | 'alphabetical'>('release');
+  const [editOrder, setEditOrder] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
@@ -107,7 +108,41 @@ export function CollectionDetail({ collectionId, onNavigate }: CollectionDetailP
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {sortMode === 'chronological' && (
+            <>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={async () => {
+                  setSaving(true);
+                  try {
+                    const updated = await api.autoOrderCollection(collectionId);
+                    setDetail(updated);
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded border border-[#2A2A27] bg-[#1A1A18] px-3 py-1.5 text-xs font-medium text-[#F5F5F3] hover:border-[#C5A46D] disabled:opacity-50"
+              >
+                <ListOrdered className="h-3.5 w-3.5 text-[#C5A46D]" />
+                Auto-Order #
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditOrder((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 rounded border px-3 py-1.5 text-xs font-medium transition-colors ${
+                  editOrder
+                    ? 'border-[#C5A46D] bg-[#242421] text-[#C5A46D]'
+                    : 'border-[#2A2A27] bg-[#1A1A18] text-[#F5F5F3] hover:border-[#C5A46D]'
+                }`}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                {editOrder ? 'Poster Grid' : 'Edit Order'}
+              </button>
+            </>
+          )}
+
           <div className="flex rounded border border-[#2A2A27] bg-[#1A1A18] p-0.5">
             {(
               [
@@ -120,7 +155,10 @@ export function CollectionDetail({ collectionId, onNavigate }: CollectionDetailP
                 key={opt.id}
                 type="button"
                 data-nav-item="true"
-                onClick={() => void handleSortSwitch(opt.id)}
+                onClick={() => {
+                  if (opt.id !== 'chronological') setEditOrder(false);
+                  void handleSortSwitch(opt.id);
+                }}
                 className={`rounded px-3 py-1.5 text-xs font-medium transition-colors ${
                   sortMode === opt.id
                     ? 'bg-[#C5A46D] text-[#111110]'
@@ -134,30 +172,11 @@ export function CollectionDetail({ collectionId, onNavigate }: CollectionDetailP
         </div>
       </div>
 
-      {sortMode === 'chronological' ? (
+      {sortMode === 'chronological' && editOrder ? (
         <div className="space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs text-[#9E9E98]">
-              Drag rows or use the arrow buttons to arrange your custom chronological watch order.
-            </p>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={async () => {
-                setSaving(true);
-                try {
-                  const updated = await api.autoOrderCollection(collectionId);
-                  setDetail(updated);
-                } finally {
-                  setSaving(false);
-                }
-              }}
-              className="inline-flex items-center gap-1.5 rounded border border-[#2A2A27] bg-[#1A1A18] px-3 py-1.5 text-xs font-medium text-[#F5F5F3] hover:border-[#C5A46D] disabled:opacity-50"
-            >
-              <ListOrdered className="h-3.5 w-3.5 text-[#C5A46D]" />
-              Auto-Order by # / Filename
-            </button>
-          </div>
+          <p className="text-xs text-[#9E9E98]">
+            Drag rows or use the arrow buttons to arrange your custom chronological watch order.
+          </p>
           {detail.items.map((item, idx) => (
             <div
               key={item.id}
