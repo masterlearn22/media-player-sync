@@ -358,16 +358,23 @@ func (s *Store) UpsertMediaItem(item MediaItem) (int64, error) {
 	return id, nil
 }
 
-// UpdateMediaEnrichment updates poster, backdrop, and overview metadata (e.g., from TMDB).
+// UpdateMediaEnrichment updates poster, backdrop, and overview metadata (e.g., from TMDB or local poster upgrade).
 func (s *Store) UpdateMediaEnrichment(id int64, posterURL, backdropURL, overview string, collectionID *int64) error {
 	_, err := s.db.Exec(`
 		UPDATE media_items SET
-			poster_url = CASE WHEN ? != '' THEN ? ELSE poster_url END,
+			poster_url = CASE
+				WHEN ? != '' AND (
+					COALESCE(poster_url, '') = ''
+					OR (poster_url LIKE '/api/posters/thumb_%' AND ? NOT LIKE '/api/posters/thumb_%')
+					OR ? LIKE '/api/media/%'
+				) THEN ?
+				ELSE poster_url
+			END,
 			backdrop_url = CASE WHEN ? != '' THEN ? ELSE backdrop_url END,
 			overview = CASE WHEN ? != '' THEN ? ELSE overview END,
 			collection_id = COALESCE(collection_id, ?)
 		WHERE id = ?
-	`, posterURL, posterURL, backdropURL, backdropURL, overview, overview, collectionID, id)
+	`, posterURL, posterURL, posterURL, posterURL, backdropURL, backdropURL, overview, overview, collectionID, id)
 	return err
 }
 
@@ -754,18 +761,20 @@ func (s *Store) queryMediaItems(query string, args ...any) ([]MediaItem, error) 
 	return items, rows.Err()
 }
 
-// MediaFileSnapshot holds lightweight cached probe info to skip redundant ffprobe runs on rescans.
+// MediaFileSnapshot holds lightweight cached probe and poster info to skip redundant work on rescans.
 type MediaFileSnapshot struct {
 	FileSizeBytes int64
 	DurationSec   float64
 	VideoCodec    string
 	AudioCodec    string
+	PosterURL     string
+	Overview      string
 }
 
-// GetLibraryFileSnapshots returns existing file size and probe metadata keyed by file_path.
+// GetLibraryFileSnapshots returns existing file size, probe, and poster metadata keyed by file_path.
 func (s *Store) GetLibraryFileSnapshots(libraryID int64) (map[string]MediaFileSnapshot, error) {
 	rows, err := s.db.Query(
-		`SELECT file_path, file_size_bytes, duration_sec, COALESCE(video_codec, ''), COALESCE(audio_codec, '')
+		`SELECT file_path, file_size_bytes, duration_sec, COALESCE(video_codec, ''), COALESCE(audio_codec, ''), COALESCE(poster_url, ''), COALESCE(overview, '')
 		 FROM media_items WHERE library_id = ?`,
 		libraryID,
 	)
@@ -778,7 +787,7 @@ func (s *Store) GetLibraryFileSnapshots(libraryID int64) (map[string]MediaFileSn
 	for rows.Next() {
 		var fp string
 		var snap MediaFileSnapshot
-		if err := rows.Scan(&fp, &snap.FileSizeBytes, &snap.DurationSec, &snap.VideoCodec, &snap.AudioCodec); err != nil {
+		if err := rows.Scan(&fp, &snap.FileSizeBytes, &snap.DurationSec, &snap.VideoCodec, &snap.AudioCodec, &snap.PosterURL, &snap.Overview); err != nil {
 			return nil, err
 		}
 		out[fp] = snap
