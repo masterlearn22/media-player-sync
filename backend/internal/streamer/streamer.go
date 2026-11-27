@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"cinevault/backend/internal/procutil"
 )
 
 var (
@@ -97,6 +99,7 @@ func ServeRemux(w http.ResponseWriter, r *http.Request, filePath string, startSe
 	)
 
 	cmd := exec.CommandContext(r.Context(), ffmpegPath, args...)
+	procutil.HideWindow(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		http.Error(w, "failed to create ffmpeg pipe", http.StatusInternalServerError)

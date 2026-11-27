@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"cinevault/backend/internal/procutil"
 )
 
 // ProbeInfo holds container stream details returned by ffprobe.
@@ -53,6 +55,7 @@ func ProbeMedia(ctx context.Context, filePath string) ProbeInfo {
 		"-show_streams",
 		filePath,
 	)
+	procutil.HideWindow(cmd)
 	out, err := cmd.Output()
 	if err != nil {
 		return ProbeInfo{}
