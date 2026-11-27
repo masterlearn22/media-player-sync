@@ -12,9 +12,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"cinevault/backend/internal/procutil"
 )
@@ -275,6 +277,183 @@ func buildTMDBRequest(ctx context.Context, apiKey, baseURL string, params url.Va
 	return req, nil
 }
 
+var htmlTagRegex = regexp.MustCompile(`<[^>]*>`)
+
+// FetchPublicMetadata fetches official posters and synopses without requiring any API key (TVMaze + IMDb suggest).
+func FetchPublicMetadata(ctx context.Context, posterCacheDir, title string, year *int, isSeries bool) TMDBMetadata {
+	cleanQuery := strings.TrimSpace(title)
+	if cleanQuery == "" {
+		return TMDBMetadata{}
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	var meta TMDBMetadata
+
+	// 1. Try TVMaze for TV series (returns clean vertical poster + synopsis).
+	if isSeries {
+		if tvMeta := fetchTVMazeMetadata(reqCtx, posterCacheDir, cleanQuery); tvMeta.PosterURL != "" || tvMeta.Overview != "" {
+			meta = tvMeta
+			if meta.PosterURL != "" {
+				return meta
+			}
+		}
+	}
+
+	// 2. Try IMDb public suggestion endpoint (works for movies, specials, and series).
+	if imgURL := fetchIMDbPosterURL(reqCtx, cleanQuery, year, isSeries); imgURL != "" {
+		if localName, err := downloadAndCacheImage(reqCtx, imgURL, posterCacheDir); err == nil && localName != "" {
+			meta.PosterURL = "/api/posters/" + localName
+		}
+	}
+
+	// 3. Fallback to TVMaze even if isSeries wasn't detected (e.g. series folder without SxxExx).
+	if meta.PosterURL == "" && !isSeries {
+		if tvMeta := fetchTVMazeMetadata(reqCtx, posterCacheDir, cleanQuery); tvMeta.PosterURL != "" {
+			return tvMeta
+		}
+	}
+
+	return meta
+}
+
+func fetchTVMazeMetadata(ctx context.Context, posterCacheDir, title string) TMDBMetadata {
+	endpoint := "https://api.tvmaze.com/singlesearch/shows?q=" + url.QueryEscape(title)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return TMDBMetadata{}
+	}
+	req.Header.Set("User-Agent", "CineVault/1.0")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return TMDBMetadata{}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return TMDBMetadata{}
+	}
+
+	var show struct {
+		Summary string `json:"summary"`
+		Image   *struct {
+			Medium   string `json:"medium"`
+			Original string `json:"original"`
+		} `json:"image"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&show); err != nil {
+		return TMDBMetadata{}
+	}
+
+	var meta TMDBMetadata
+	if show.Summary != "" {
+		meta.Overview = strings.TrimSpace(htmlTagRegex.ReplaceAllString(show.Summary, ""))
+	}
+	if show.Image != nil {
+		imgURL := show.Image.Medium
+		if imgURL == "" {
+			imgURL = show.Image.Original
+		}
+		if imgURL != "" {
+			if localName, err := downloadAndCacheImage(ctx, imgURL, posterCacheDir); err == nil && localName != "" {
+				meta.PosterURL = "/api/posters/" + localName
+			}
+		}
+	}
+	return meta
+}
+
+func fetchIMDbPosterURL(ctx context.Context, title string, year *int, isSeries bool) string {
+	lower := strings.ToLower(strings.TrimSpace(title))
+	var firstRune rune
+	for _, r := range lower {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			firstRune = r
+			break
+		}
+	}
+	if firstRune == 0 {
+		return ""
+	}
+
+	endpoint := fmt.Sprintf("https://v3.sg.media-imdb.com/suggestion/%c/%s.json", firstRune, url.PathEscape(lower))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("User-Agent", "CineVault/1.0")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+
+	var payload struct {
+		D []struct {
+			Label string `json:"l"`
+			QID   string `json:"qid"`
+			Year  int    `json:"y"`
+			Image *struct {
+				URL string `json:"imageUrl"`
+			} `json:"i"`
+		} `json:"d"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return ""
+	}
+
+	bestScore := -1
+	bestURL := ""
+	for idx, entry := range payload.D {
+		if entry.Image == nil || entry.Image.URL == "" {
+			continue
+		}
+		switch entry.QID {
+		case "videoGame", "podcastSeries", "podcastEpisode", "musicVideo":
+			continue
+		}
+		score := 100 - idx
+		if year != nil && *year > 0 {
+			if entry.Year == *year {
+				score += 50
+			} else if entry.Year > 0 && absInt(entry.Year-*year) <= 1 {
+				score += 20
+			}
+		}
+		if isSeries && (entry.QID == "tvSeries" || entry.QID == "tvMiniSeries") {
+			score += 25
+		} else if !isSeries && (entry.QID == "movie" || entry.QID == "tvMovie" || entry.QID == "tvSpecial") {
+			score += 25
+		}
+		if strings.EqualFold(entry.Label, title) {
+			score += 30
+		}
+		if score > bestScore {
+			bestScore = score
+			bestURL = entry.Image.URL
+		}
+	}
+
+	if bestURL == "" {
+		return ""
+	}
+	// Request a crisp ~500px wide JPEG from Amazon CDN instead of multi-megabyte raw image.
+	bestURL = strings.Replace(bestURL, "._V1_.jpg", "._V1_FMjpg_UX500_.jpg", 1)
+	return bestURL
+}
+
+func absInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
 // GenerateVideoThumbnail extracts a cached JPEG frame from a video file using FFmpeg when no poster exists.
 func GenerateVideoThumbnail(ctx context.Context, videoPath string, durationSec float64, posterCacheDir string) string {
 	ffmpegPath, err := exec.LookPath("ffmpeg")
@@ -369,6 +548,7 @@ func downloadAndCacheImage(ctx context.Context, imageURL, cacheDir string) (stri
 	if err != nil {
 		return "", err
 	}
+	req.Header.Set("User-Agent", "CineVault/1.0")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return "", err

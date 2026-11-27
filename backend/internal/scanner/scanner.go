@@ -332,18 +332,19 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (ScanSummary
 		snap := existingSnapshots[cleanPath]
 		existingPoster := snap.PosterURL
 		isThumbOnly := strings.HasPrefix(existingPoster, "/api/posters/thumb_")
-		needsTMDB := tmdbKey != "" && (posterURL == "" && (existingPoster == "" || isThumbOnly) || (snap.Overview == "" && overview == ""))
+		needsOnlinePoster := posterURL == "" && (existingPoster == "" || isThumbOnly)
 
-		if needsTMDB {
-			tmdbQueryTitle := stripSeasonSuffix(parsed.Title)
-			yrKey := 0
-			if parsed.Year != nil {
-				yrKey = *parsed.Year
-			}
-			cacheKey := fmt.Sprintf("%s|%d|%t", strings.ToLower(tmdbQueryTitle), yrKey, parsed.IsSeries)
+		queryTitle := stripSeasonSuffix(parsed.Title)
+		yrKey := 0
+		if parsed.Year != nil {
+			yrKey = *parsed.Year
+		}
+		cacheKey := fmt.Sprintf("%s|%d|%t", strings.ToLower(queryTitle), yrKey, parsed.IsSeries)
+
+		if tmdbKey != "" && (needsOnlinePoster || (snap.Overview == "" && overview == "")) {
 			meta, cached := tmdbCache[cacheKey]
 			if !cached {
-				if fetched, err := FetchTMDBMetadata(ctx, tmdbKey, s.posterCacheDir, tmdbQueryTitle, parsed.Year, parsed.IsSeries); err == nil {
+				if fetched, err := FetchTMDBMetadata(ctx, tmdbKey, s.posterCacheDir, queryTitle, parsed.Year, parsed.IsSeries); err == nil {
 					meta = fetched
 					tmdbCache[cacheKey] = fetched
 				}
@@ -361,6 +362,21 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (ScanSummary
 				if col, cErr := s.store.GetOrCreateCollection(meta.CollectionName, posterURL); cErr == nil {
 					collectionID = &col.ID
 				}
+			}
+		}
+
+		// Automatic zero-key internet poster lookup (TVMaze + IMDb) when no local or TMDB poster was obtained.
+		if posterURL == "" && (existingPoster == "" || isThumbOnly) {
+			meta, cached := tmdbCache["pub|"+cacheKey]
+			if !cached {
+				meta = FetchPublicMetadata(ctx, s.posterCacheDir, queryTitle, parsed.Year, parsed.IsSeries)
+				tmdbCache["pub|"+cacheKey] = meta
+			}
+			if meta.PosterURL != "" {
+				posterURL = meta.PosterURL
+			}
+			if overview == "" && meta.Overview != "" {
+				overview = meta.Overview
 			}
 		}
 
