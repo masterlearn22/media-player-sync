@@ -525,6 +525,12 @@ func (s *Store) UpsertWatchProgress(mediaID int64, positionSec, durationSec floa
 	}, nil
 }
 
+// DeleteWatchProgress removes watch history for a single media item.
+func (s *Store) DeleteWatchProgress(mediaID int64) error {
+	_, err := s.db.Exec(`DELETE FROM watch_progress WHERE media_id = ?`, mediaID)
+	return err
+}
+
 // GetHome builds the dashboard payload: continue watching, collections, and recently added.
 func (s *Store) GetHome() (HomePayload, error) {
 	cwQuery := mediaSelectBase + `

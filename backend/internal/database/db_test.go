@@ -89,4 +89,16 @@ func TestWatchProgressCompletionAndMissingDrivePreservation(t *testing.T) {
 	if !p2.IsCompleted {
 		t.Fatalf("expected completed at 92%%")
 	}
+
+	// DeleteWatchProgress clears history for that item cleanly.
+	if err := store.DeleteWatchProgress(id); err != nil {
+		t.Fatalf("delete watch progress: %v", err)
+	}
+	cleared, err := store.GetMediaByID(id)
+	if err != nil {
+		t.Fatalf("get cleared media: %v", err)
+	}
+	if cleared.Progress != nil {
+		t.Fatalf("expected nil progress after delete, got %+v", cleared.Progress)
+	}
 }
