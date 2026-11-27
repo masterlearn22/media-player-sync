@@ -1,9 +1,11 @@
 import { FolderKanban, FolderPlus, Radio, RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CollectionRow } from '../components/CollectionRow';
 import { MediaCard } from '../components/MediaCard';
+import { SeriesDetailModal } from '../components/SeriesDetailModal';
 import { api, resolveAssetUrl } from '../services/api';
 import type { AppRoute, HomePayload, MediaItem } from '../types/media';
+import { groupMediaItems, type SeriesGroup } from '../utils/groupMedia';
 
 interface HomeProps {
   onNavigate: (route: AppRoute) => void;
@@ -14,6 +16,7 @@ export function Home({ onNavigate }: HomeProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [scanning, setScanning] = useState(false);
+  const [activeSeries, setActiveSeries] = useState<SeriesGroup | null>(null);
 
   const loadHome = useCallback(async () => {
     setLoading(true);
@@ -51,6 +54,11 @@ export function Home({ onNavigate }: HomeProps) {
       setScanning(false);
     }
   };
+
+  const cw = data?.continue_watching ?? [];
+  const cols = data?.collections ?? [];
+  const recent = data?.recently_added ?? [];
+  const groupedRecent = useMemo(() => groupMediaItems(recent), [recent]);
 
   if (loading) {
     return (
@@ -92,9 +100,6 @@ export function Home({ onNavigate }: HomeProps) {
     );
   }
 
-  const cw = data?.continue_watching ?? [];
-  const cols = data?.collections ?? [];
-  const recent = data?.recently_added ?? [];
   const isEmpty = cw.length === 0 && cols.length === 0 && recent.length === 0;
 
   if (isEmpty) {
@@ -210,11 +215,39 @@ export function Home({ onNavigate }: HomeProps) {
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
-          {recent.map((item) => (
-            <MediaCard key={`recent-${item.id}`} item={item} onSelect={handlePlay} />
-          ))}
+          {groupedRecent.map((entry) =>
+            entry.kind === 'series' ? (
+              <MediaCard
+                key={entry.key}
+                item={{
+                  ...entry.resumeItem,
+                  title: entry.title,
+                  poster_url: entry.posterUrl || entry.resumeItem.poster_url,
+                  release_year: entry.releaseYear,
+                }}
+                topRightBadge={`${entry.episodes.length} Eps`}
+                subtitleOverride={
+                  entry.releaseYear
+                    ? `${entry.releaseYear} · ${entry.episodes.length} Eps`
+                    : `${entry.episodes.length} Episodes`
+                }
+                onSelect={() => setActiveSeries(entry)}
+              />
+            ) : (
+              <MediaCard key={entry.key} item={entry.item} onSelect={handlePlay} />
+            ),
+          )}
         </div>
       </section>
+
+      <SeriesDetailModal
+        series={activeSeries}
+        onClose={() => setActiveSeries(null)}
+        onPlayEpisode={(ep) => {
+          setActiveSeries(null);
+          handlePlay(ep);
+        }}
+      />
     </div>
   );
 }

@@ -1,8 +1,10 @@
 import { Search } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { MediaCard } from '../components/MediaCard';
+import { SeriesDetailModal } from '../components/SeriesDetailModal';
 import { api } from '../services/api';
 import type { AppRoute, Library as LibraryModel, MediaItem } from '../types/media';
+import { groupMediaItems, type SeriesGroup } from '../utils/groupMedia';
 
 interface LibraryProps {
   onNavigate: (route: AppRoute) => void;
@@ -14,6 +16,7 @@ export function Library({ onNavigate }: LibraryProps) {
   const [mediaType, setMediaType] = useState<'all' | 'movies' | 'series'>('all');
   const [libraryId, setLibraryId] = useState<number>(0);
   const [query, setQuery] = useState('');
+  const [activeSeries, setActiveSeries] = useState<SeriesGroup | null>(null);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
@@ -41,13 +44,23 @@ export function Library({ onNavigate }: LibraryProps) {
     return () => window.clearTimeout(t);
   }, [load]);
 
+  const groupedEntries = useMemo(() => groupMediaItems(items), [items]);
+
+  const playMedia = (selected: MediaItem) =>
+    onNavigate({
+      page: 'player',
+      mediaId: selected.id,
+      startAt:
+        selected.progress && !selected.progress.is_completed ? selected.progress.position_sec : 0,
+    });
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#2A2A27] pb-4">
         <div>
           <h1 className="text-xl font-semibold text-[#F5F5F3]">Media Library</h1>
           <p className="text-xs text-[#9E9E98] mt-0.5">
-            {items.length} {items.length === 1 ? 'title' : 'titles'} available
+            {groupedEntries.length} {groupedEntries.length === 1 ? 'title' : 'titles'} available
           </p>
         </div>
 
@@ -110,24 +123,39 @@ export function Library({ onNavigate }: LibraryProps) {
         </div>
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
-          {items.map((item) => (
-            <MediaCard
-              key={item.id}
-              item={item}
-              onSelect={(selected) =>
-                onNavigate({
-                  page: 'player',
-                  mediaId: selected.id,
-                  startAt:
-                    selected.progress && !selected.progress.is_completed
-                      ? selected.progress.position_sec
-                      : 0,
-                })
-              }
-            />
-          ))}
+          {groupedEntries.map((entry) =>
+            entry.kind === 'series' ? (
+              <MediaCard
+                key={entry.key}
+                item={{
+                  ...entry.resumeItem,
+                  title: entry.title,
+                  poster_url: entry.posterUrl || entry.resumeItem.poster_url,
+                  release_year: entry.releaseYear,
+                }}
+                topRightBadge={`${entry.episodes.length} Eps`}
+                subtitleOverride={
+                  entry.releaseYear
+                    ? `${entry.releaseYear} · ${entry.episodes.length} Eps`
+                    : `${entry.episodes.length} Episodes`
+                }
+                onSelect={() => setActiveSeries(entry)}
+              />
+            ) : (
+              <MediaCard key={entry.key} item={entry.item} onSelect={playMedia} />
+            ),
+          )}
         </div>
       )}
+
+      <SeriesDetailModal
+        series={activeSeries}
+        onClose={() => setActiveSeries(null)}
+        onPlayEpisode={(ep) => {
+          setActiveSeries(null);
+          playMedia(ep);
+        }}
+      />
     </div>
   );
 }
