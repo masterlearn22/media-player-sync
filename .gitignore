@@ -1,6 +1,7 @@
 # Dependencies & build outputs
 node_modules/
 *.tsbuildinfo
+release/
 frontend/dist/
 desktop/frontend/dist/
 desktop/build/bin/
