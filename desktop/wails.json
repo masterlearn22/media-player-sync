@@ -1,0 +1,16 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "CineVault",
+  "outputfilename": "CineVault",
+  "frontend:dir": "frontend",
+  "author": {
+    "name": "CineVault"
+  },
+  "info": {
+    "companyName": "CineVault",
+    "productName": "CineVault",
+    "productVersion": "1.0.0",
+    "copyright": "CineVault Local Media Server",
+    "comments": "Local Media Server & Cross-Platform Video Player"
+  }
+}
