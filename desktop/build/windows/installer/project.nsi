@@ -87,6 +87,15 @@ Function .onInit
    !insertmacro wails.checkArchitecture
 FunctionEnd
 
+!macro CINEVAULT_REG_EXT EXT
+    WriteRegStr SHELL_CONTEXT "Software\Classes\Applications\${PRODUCT_EXECUTABLE}\SupportedTypes" "${EXT}" ""
+    WriteRegNone SHELL_CONTEXT "Software\Classes\${EXT}\OpenWithProgids" "CineVault.Video"
+!macroend
+
+!macro CINEVAULT_UNREG_EXT EXT
+    DeleteRegValue SHELL_CONTEXT "Software\Classes\${EXT}\OpenWithProgids" "CineVault.Video"
+!macroend
+
 Section
     !insertmacro wails.setShellContext
 
@@ -101,6 +110,21 @@ Section
 
     !insertmacro wails.associateFiles
     !insertmacro wails.associateCustomProtocols
+
+    ; Register CineVault in Windows "Open with" menu without overriding user defaults
+    WriteRegStr SHELL_CONTEXT "Software\Classes\Applications\${PRODUCT_EXECUTABLE}" "FriendlyAppName" "${INFO_PRODUCTNAME}"
+    WriteRegStr SHELL_CONTEXT "Software\Classes\Applications\${PRODUCT_EXECUTABLE}\shell\open\command" "" "$\"$INSTDIR\${PRODUCT_EXECUTABLE}$\" $\"%1$\""
+    WriteRegStr SHELL_CONTEXT "Software\Classes\CineVault.Video" "" "CineVault Video"
+    WriteRegStr SHELL_CONTEXT "Software\Classes\CineVault.Video\DefaultIcon" "" "$\"$INSTDIR\${PRODUCT_EXECUTABLE}$\",0"
+    WriteRegStr SHELL_CONTEXT "Software\Classes\CineVault.Video\shell\open\command" "" "$\"$INSTDIR\${PRODUCT_EXECUTABLE}$\" $\"%1$\""
+    !insertmacro CINEVAULT_REG_EXT ".mp4"
+    !insertmacro CINEVAULT_REG_EXT ".mkv"
+    !insertmacro CINEVAULT_REG_EXT ".avi"
+    !insertmacro CINEVAULT_REG_EXT ".mov"
+    !insertmacro CINEVAULT_REG_EXT ".webm"
+    !insertmacro CINEVAULT_REG_EXT ".m4v"
+    !insertmacro CINEVAULT_REG_EXT ".ts"
+    !insertmacro CINEVAULT_REG_EXT ".m2ts"
 
     !insertmacro wails.writeUninstaller
 SectionEnd
@@ -117,6 +141,17 @@ Section "uninstall"
 
     !insertmacro wails.unassociateFiles
     !insertmacro wails.unassociateCustomProtocols
+
+    DeleteRegKey SHELL_CONTEXT "Software\Classes\Applications\${PRODUCT_EXECUTABLE}"
+    DeleteRegKey SHELL_CONTEXT "Software\Classes\CineVault.Video"
+    !insertmacro CINEVAULT_UNREG_EXT ".mp4"
+    !insertmacro CINEVAULT_UNREG_EXT ".mkv"
+    !insertmacro CINEVAULT_UNREG_EXT ".avi"
+    !insertmacro CINEVAULT_UNREG_EXT ".mov"
+    !insertmacro CINEVAULT_UNREG_EXT ".webm"
+    !insertmacro CINEVAULT_UNREG_EXT ".m4v"
+    !insertmacro CINEVAULT_UNREG_EXT ".ts"
+    !insertmacro CINEVAULT_UNREG_EXT ".m2ts"
 
     !insertmacro wails.deleteUninstaller
 SectionEnd

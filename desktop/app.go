@@ -5,21 +5,55 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"cinevault/backend"
+	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 // App exposes Wails desktop bindings and manages the embedded CineVault media server lifecycle.
 type App struct {
-	ctx    context.Context
-	engine *backend.Engine
+	ctx             context.Context
+	engine          *backend.Engine
+	pendingMu       sync.Mutex
+	pendingFilePath string // CLI arg: file path passed via "Open with"
 }
 
-// NewApp initializes a new desktop App controller.
+// NewApp initializes a new desktop App controller, capturing any "Open with" file argument.
 func NewApp() *App {
-	return &App{}
+	app := &App{}
+	if candidate := firstExistingFile(os.Args[1:]); candidate != "" {
+		app.pendingFilePath = candidate
+		log.Printf("desktop: open-with file: %s", candidate)
+	}
+	return app
+}
+
+func firstExistingFile(args []string) string {
+	for _, arg := range args {
+		if arg == "" || arg[0] == '-' {
+			continue
+		}
+		if info, err := os.Stat(arg); err == nil && !info.IsDir() {
+			return filepath.Clean(arg)
+		}
+	}
+	return ""
+}
+
+func (a *App) onSecondInstance(data options.SecondInstanceData) {
+	if a.ctx == nil {
+		return
+	}
+	runtime.WindowUnminimise(a.ctx)
+	runtime.Show(a.ctx)
+
+	if candidate := firstExistingFile(data.Args); candidate != "" {
+		log.Printf("desktop: second-instance open-with file: %s", candidate)
+		runtime.EventsEmit(a.ctx, "open-file", candidate)
+	}
 }
 
 func (a *App) startup(ctx context.Context) {
@@ -44,6 +78,15 @@ func (a *App) startup(ctx context.Context) {
 	a.engine = engine
 	health := engine.GetHealth()
 	log.Printf("CineVault desktop server active on port %d (LAN: %v)", health.Port, health.URLs)
+}
+
+// GetPendingOpenFile returns and clears any file path passed via "Open with" at cold start.
+func (a *App) GetPendingOpenFile() string {
+	a.pendingMu.Lock()
+	defer a.pendingMu.Unlock()
+	p := a.pendingFilePath
+	a.pendingFilePath = ""
+	return p
 }
 
 func (a *App) shutdown(ctx context.Context) {

@@ -197,6 +197,96 @@ func (s *Scanner) ScanAll(ctx context.Context) ([]ScanSummary, error) {
 	return summaries, nil
 }
 
+// ScanSingleFile probes and upserts one video file into the given library.
+// It runs the full poster/metadata enrichment pipeline inline (no walk).
+// Returns the media item ID on success.
+func (s *Scanner) ScanSingleFile(ctx context.Context, libraryID int64, filePath string, posterCacheDir string) (int64, error) {
+	cleanPath := filepath.Clean(filePath)
+	info, err := os.Stat(cleanPath)
+	if err != nil {
+		return 0, fmt.Errorf("stat %q: %w", cleanPath, err)
+	}
+
+	ext := strings.ToLower(filepath.Ext(cleanPath))
+	container, isVideo := SupportedVideoExtensions[ext]
+	if !isVideo {
+		return 0, fmt.Errorf("unsupported file type: %s", ext)
+	}
+
+	parsed := ParseFilename(filepath.Base(cleanPath))
+	if parsed.Extension != "" {
+		container = parsed.Extension
+	}
+
+	probe := ProbeMedia(ctx, cleanPath)
+
+	item := database.MediaItem{
+		LibraryID:     libraryID,
+		Title:         parsed.Title,
+		ReleaseYear:   parsed.Year,
+		FilePath:      cleanPath,
+		FileSizeBytes: info.Size(),
+		ContainerFormat: container,
+		VideoCodec:    probe.VideoCodec,
+		AudioCodec:    probe.AudioCodec,
+		DurationSec:   probe.DurationSec,
+	}
+
+	mediaID, err := s.store.UpsertMediaItem(item)
+	if err != nil {
+		return 0, fmt.Errorf("upsert: %w", err)
+	}
+
+	// Poster enrichment.
+	posterURL := FindLocalPosterFile(cleanPath)
+	var overview string
+	if posterURL == "" {
+		tmdbKey, _ := s.store.GetSetting("tmdb_api_key")
+		queryTitle := stripSeasonSuffix(parsed.Title)
+		if tmdbKey != "" {
+			if meta, e := FetchTMDBMetadata(ctx, tmdbKey, posterCacheDir, queryTitle, parsed.Year, parsed.IsSeries); e == nil {
+				posterURL = meta.PosterURL
+				overview = meta.Overview
+			}
+		}
+		if posterURL == "" {
+			meta := FetchPublicMetadata(ctx, posterCacheDir, queryTitle, parsed.Year, parsed.IsSeries)
+			posterURL = meta.PosterURL
+			if overview == "" {
+				overview = meta.Overview
+			}
+		}
+		if posterURL == "" {
+			posterURL = GenerateVideoThumbnail(ctx, cleanPath, probe.DurationSec, posterCacheDir)
+		}
+	}
+
+	if posterURL != "" || overview != "" {
+		_ = s.store.UpdateMediaEnrichment(mediaID, posterURL, "", overview, nil)
+	}
+
+	// Discover matching external subtitle files in the same directory or ./Subs subdirectory.
+	videoDir := filepath.Dir(cleanPath)
+	videoStem := strings.TrimSuffix(filepath.Base(cleanPath), filepath.Ext(cleanPath))
+	subs := make([]database.Subtitle, 0)
+	for _, subPath := range collectSubFiles(videoDir) {
+		lang, label, format, matches := ParseSubtitleMeta(videoStem, filepath.Base(subPath))
+		if !matches {
+			continue
+		}
+		subs = append(subs, database.Subtitle{
+			MediaID:  mediaID,
+			Language: lang,
+			Label:    label,
+			FilePath: subPath,
+			Format:   format,
+		})
+	}
+	_ = s.store.ReplaceSubtitlesForMedia(mediaID, subs)
+
+	return mediaID, nil
+}
+
 // ScanLibrary recursively scans a single library folder, preserving watch progress on missing drives.
 func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (ScanSummary, error) {
 	s.mu.Lock()
@@ -216,6 +306,9 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (ScanSummary
 	lib, err := s.store.GetLibrary(libraryID)
 	if err != nil {
 		return ScanSummary{}, err
+	}
+	if lib.FolderPath == "__openwith__" {
+		return ScanSummary{LibraryID: libraryID}, nil
 	}
 
 	rootInfo, statErr := os.Stat(lib.FolderPath)

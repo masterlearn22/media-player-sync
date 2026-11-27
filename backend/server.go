@@ -218,6 +218,7 @@ func (e *Engine) Handler() http.Handler {
 
 	mux.HandleFunc("POST /api/progress", e.handleUpsertProgress)
 	mux.HandleFunc("DELETE /api/progress/{mediaId}", e.handleDeleteProgress)
+	mux.HandleFunc("POST /api/open-file", e.handleOpenFile)
 	mux.HandleFunc("GET /api/search", e.handleSearch)
 	mux.HandleFunc("GET /api/settings", e.handleGetSettings)
 	mux.HandleFunc("PUT /api/settings", e.handlePutSettings)
@@ -635,6 +636,58 @@ func (e *Engine) handleDeleteProgress(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+// handleOpenFile resolves a local file path to a media item ID.
+// If the file is not yet in the library, it is scanned on-the-fly (probe only, no library).
+// Response: {"media_id": N, "file_path": "..."} or {"error": "..."}.
+func (e *Engine) handleOpenFile(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Path string `json:"path"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Path) == "" {
+		writeError(w, http.StatusBadRequest, "path is required")
+		return
+	}
+	filePath := filepath.Clean(req.Path)
+
+	// 1. Check if already in library.
+	item, err := e.Store.GetMediaByPath(filePath)
+	if err == nil {
+		writeJSON(w, http.StatusOK, map[string]interface{}{"media_id": item.ID, "file_path": filePath})
+		return
+	}
+
+	// 2. File not in DB — prefer an existing library containing the file, else use "__openwith__".
+	var targetLibID int64
+	if libs, lErr := e.Store.ListLibraries(); lErr == nil {
+		lowerPath := strings.ToLower(filePath)
+		for _, lib := range libs {
+			root := strings.ToLower(filepath.Clean(lib.FolderPath))
+			if root != "" && strings.HasPrefix(lowerPath, root+string(filepath.Separator)) {
+				targetLibID = lib.ID
+				break
+			}
+		}
+	}
+	if targetLibID == 0 {
+		lib, libErr := e.Store.GetLibraryByPath("__openwith__")
+		if libErr != nil {
+			lib, libErr = e.Store.CreateLibrary("Open With", "__openwith__", "movies")
+			if libErr != nil {
+				writeError(w, http.StatusInternalServerError, "cannot create open-with library: "+libErr.Error())
+				return
+			}
+		}
+		targetLibID = lib.ID
+	}
+
+	mediaID, scanErr := e.Scanner.ScanSingleFile(r.Context(), targetLibID, filePath, e.PosterCacheDir)
+	if scanErr != nil {
+		writeError(w, http.StatusInternalServerError, "scan error: "+scanErr.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"media_id": mediaID, "file_path": filePath})
 }
 
 func (e *Engine) handleSearch(w http.ResponseWriter, r *http.Request) {

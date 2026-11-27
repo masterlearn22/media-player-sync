@@ -1,5 +1,5 @@
 import { Film, Home as HomeIcon, Library as LibraryIcon, Radio, Search, Settings as SettingsIcon } from 'lucide-react';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { CommandPalette } from './components/CommandPalette';
 import { useKeyboardNav } from './hooks/useKeyboardNav';
 import { usePlatform } from './hooks/usePlatform';
@@ -9,7 +9,7 @@ import { Library } from './pages/Library';
 import { Player } from './pages/Player';
 import { ServerConnect } from './pages/ServerConnect';
 import { Settings } from './pages/Settings';
-import { getStoredServerUrl } from './services/api';
+import { api, getStoredServerUrl } from './services/api';
 import type { AppRoute } from './types/media';
 
 export function App() {
@@ -44,6 +44,46 @@ export function App() {
       return h.slice(0, -1);
     });
   }, []);
+
+  // Open file passed via Windows "Open with" (cold start binding + second-instance event).
+  useEffect(() => {
+    let cancelled = false;
+
+    const handleOpenFilePath = async (filePath: string) => {
+      if (!filePath || cancelled) return;
+      try {
+        const result = await api.openFile(filePath);
+        if (!cancelled) {
+          navigate({ page: 'player', mediaId: result.media_id });
+        }
+      } catch (e) {
+        console.error('open-file error:', e);
+      }
+    };
+
+    const wailsApp = (window as unknown as {
+      go?: { main?: { App?: { GetPendingOpenFile?: () => Promise<string> } } };
+      runtime?: { EventsOn?: (event: string, cb: (...args: unknown[]) => void) => () => void };
+    });
+
+    if (wailsApp.go?.main?.App?.GetPendingOpenFile) {
+      wailsApp.go.main.App.GetPendingOpenFile()
+        .then((pending) => {
+          if (pending) void handleOpenFilePath(pending);
+        })
+        .catch(() => {});
+    }
+
+    const unlisten = wailsApp.runtime?.EventsOn?.('open-file', (...args: unknown[]) => {
+      const filePath = args[0] as string;
+      if (filePath) void handleOpenFilePath(filePath);
+    });
+
+    return () => {
+      cancelled = true;
+      if (typeof unlisten === 'function') unlisten();
+    };
+  }, [navigate]);
 
   const openPalette = useCallback(() => setPaletteOpen(true), []);
   const closePalette = useCallback(() => setPaletteOpen(false), []);

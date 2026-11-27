@@ -21,6 +21,7 @@ func (s *Store) ListLibraries() ([]Library, error) {
 		       COUNT(CASE WHEN m.is_available = 1 THEN 1 END) AS item_count
 		FROM libraries l
 		LEFT JOIN media_items m ON m.library_id = l.id
+		WHERE l.folder_path != '__openwith__'
 		GROUP BY l.id
 		ORDER BY l.name ASC
 	`)
@@ -601,6 +602,18 @@ func (s *Store) ListMedia(libraryID int64, mediaType, search string, includeUnav
 // GetMediaByID returns a single media item with its progress if present.
 func (s *Store) GetMediaByID(id int64) (MediaItem, error) {
 	items, err := s.queryMediaItems(mediaSelectBase+` WHERE m.id = ?`, id)
+	if err != nil {
+		return MediaItem{}, err
+	}
+	if len(items) == 0 {
+		return MediaItem{}, ErrNotFound
+	}
+	return items[0], nil
+}
+
+// GetMediaByPath returns a media item by its absolute file path.
+func (s *Store) GetMediaByPath(filePath string) (MediaItem, error) {
+	items, err := s.queryMediaItems(mediaSelectBase+` WHERE LOWER(m.file_path) = LOWER(?)`, filePath)
 	if err != nil {
 		return MediaItem{}, err
 	}

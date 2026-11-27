@@ -186,6 +186,13 @@ export const api = {
   deleteProgress: (mediaId: number) =>
     request<{ deleted: boolean }>(`/api/progress/${mediaId}`, { method: 'DELETE' }),
 
+  openFile: (path: string) =>
+    request<{ media_id: number; file_path: string }>('/api/open-file', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path }),
+    }),
+
   search: (q: string) => request<SearchResult>(`/api/search?q=${encodeURIComponent(q)}`),
 
   getSettings: () => request<Record<string, string>>('/api/settings'),
