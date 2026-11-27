@@ -1,0 +1,20 @@
+# Dependencies & build outputs
+node_modules/
+*.tsbuildinfo
+frontend/dist/
+desktop/frontend/dist/
+desktop/build/bin/
+frontend/android/app/build/
+frontend/android/.gradle/
+frontend/android/local.properties
+frontend/android/build/
+
+# Local runtime database & cached posters
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Packaged artifacts
+*.exe
+*.apk
