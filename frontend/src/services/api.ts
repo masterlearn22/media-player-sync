@@ -183,6 +183,8 @@ export const api = {
         duration_sec: durationSec,
       }),
     }),
+  deleteProgress: (mediaId: number) =>
+    request<{ deleted: boolean }>(`/api/progress/${mediaId}`, { method: 'DELETE' }),
 
   search: (q: string) => request<SearchResult>(`/api/search?q=${encodeURIComponent(q)}`),
 

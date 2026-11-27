@@ -43,6 +43,25 @@ export function Home({ onNavigate }: HomeProps) {
     });
   };
 
+  const handleRemoveHistory = async (item: MediaItem) => {
+    setData((prev) =>
+      prev
+        ? {
+            ...prev,
+            continue_watching: prev.continue_watching.filter((cwItem) => cwItem.id !== item.id),
+            recently_added: prev.recently_added.map((rec) =>
+              rec.id === item.id ? { ...rec, progress: undefined } : rec,
+            ),
+          }
+        : prev,
+    );
+    try {
+      await api.deleteProgress(item.id);
+    } catch {
+      await loadHome();
+    }
+  };
+
   const handleRescan = async () => {
     setScanning(true);
     try {
@@ -143,13 +162,14 @@ export function Home({ onNavigate }: HomeProps) {
       {cw.length > 0 && (
         <CollectionRow
           title="Continue Watching"
-          subtitle="Pick up right where you paused"
+          subtitle="Pick up right where you paused · Klik kanan untuk hapus history"
         >
           {cw.map((item) => (
             <MediaCard
               key={`cw-${item.id}`}
               item={item}
               onSelect={handlePlay}
+              onRemoveHistory={(target) => void handleRemoveHistory(target)}
               showRemainingBadge
               compact
             />
