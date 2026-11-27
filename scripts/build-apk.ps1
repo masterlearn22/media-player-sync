@@ -1,8 +1,31 @@
+param(
+    [string]$Version = ""
+)
+
 $ErrorActionPreference = "Stop"
 
 $RootDir = Split-Path -Parent $PSScriptRoot
 $FrontendDir = Join-Path $RootDir "frontend"
 $AndroidDir = Join-Path $FrontendDir "android"
+$ReleaseDir = Join-Path $RootDir "release"
+$VersionFile = Join-Path $RootDir "VERSION"
+
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    if (Test-Path $VersionFile) {
+        $Version = (Get-Content -Raw $VersionFile).Trim()
+    } else {
+        $Version = "1.0.0"
+    }
+}
+$Version = $Version.TrimStart("v")
+
+# Convert semver (e.g. 1.2.3) into integer Android versionCode (10203)
+$BaseSemver = ($Version -split "-")[0]
+$Parts = $BaseSemver -split "\."
+$Major = if ($Parts.Count -ge 1 -and $Parts[0] -as [int]) { [int]$Parts[0] } else { 1 }
+$Minor = if ($Parts.Count -ge 2 -and $Parts[1] -as [int]) { [int]$Parts[1] } else { 0 }
+$Patch = if ($Parts.Count -ge 3 -and $Parts[2] -as [int]) { [int]$Parts[2] } else { 0 }
+$VersionCode = ($Major * 10000) + ($Minor * 100) + $Patch
 
 # Auto-detect JAVA_HOME if not set
 if (-not $env:JAVA_HOME) {
@@ -31,6 +54,9 @@ if (-not $SdkDir) {
 $env:ANDROID_HOME = $SdkDir
 $env:ANDROID_SDK_ROOT = $SdkDir
 
+New-Item -ItemType Directory -Force -Path $ReleaseDir | Out-Null
+
+Write-Host "Building Android APK v$Version (versionCode=$VersionCode)..." -ForegroundColor Cyan
 Write-Host "Using JAVA_HOME=$env:JAVA_HOME" -ForegroundColor DarkGray
 Write-Host "Using ANDROID_HOME=$env:ANDROID_HOME" -ForegroundColor DarkGray
 
@@ -74,24 +100,24 @@ foreach ($Perm in @(
     }
 }
 if ($Changed) {
-    Set-Content -Path $ManifestPath -Value $ManifestContent -Encoding UTF8
+    [System.IO.File]::WriteAllText($ManifestPath, $ManifestContent, [System.Text.UTF8Encoding]::new($false))
 }
 
 # Write local.properties for Gradle so sdk.dir is always valid
 $EscapedSdk = $SdkDir.Replace('\', '\\').Replace(':', '\:')
 Set-Content -Path (Join-Path $AndroidDir "local.properties") -Value "sdk.dir=$EscapedSdk" -Encoding ASCII
 
-Write-Host "[3/4] Compiling debug APK via Gradle CLI..." -ForegroundColor Cyan
+Write-Host "[3/4] Compiling APK via Gradle CLI..." -ForegroundColor Cyan
 Push-Location $AndroidDir
 try {
-    & .\gradlew.bat assembleDebug --no-daemon
+    & .\gradlew.bat assembleDebug --no-daemon "-PappVersionName=$Version" "-PappVersionCode=$VersionCode"
     if ($LASTEXITCODE -ne 0) { throw "Gradle assembleDebug failed with exit code $LASTEXITCODE" }
 }
 finally {
     Pop-Location
 }
 
-Write-Host "[4/4] Locating generated APK..." -ForegroundColor Cyan
+Write-Host "[4/4] Packaging versioned APK..." -ForegroundColor Cyan
 $ApkDir = Join-Path $AndroidDir "app\build\outputs\apk\debug"
 $BuiltApk = Get-ChildItem -Path $ApkDir -Filter "*.apk" | Select-Object -First 1
 if (-not $BuiltApk) {
@@ -103,4 +129,8 @@ if ($BuiltApk.FullName -ne $TargetApk) {
     Copy-Item -Force $BuiltApk.FullName $TargetApk
 }
 
+$VersionedApk = Join-Path $ReleaseDir "CineVault-v$Version-android.apk"
+Copy-Item -Force $BuiltApk.FullName $VersionedApk
+
 Write-Host "Build succeeded: $TargetApk" -ForegroundColor Green
+Write-Host "Versioned APK:   $VersionedApk" -ForegroundColor Green

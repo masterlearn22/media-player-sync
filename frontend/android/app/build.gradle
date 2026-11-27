@@ -7,8 +7,8 @@ android {
         applicationId "com.cinevault.player"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode((project.findProperty('appVersionCode') ?: '10000') as Integer)
+        versionName((project.findProperty('appVersionName') ?: '1.0.0').toString())
         archivesBaseName = "CineVault"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
