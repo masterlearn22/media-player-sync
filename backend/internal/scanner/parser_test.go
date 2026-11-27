@@ -85,6 +85,16 @@ func TestParseFilenameMoviesAndSeries(t *testing.T) {
 			season:   1,
 			episode:  1,
 		},
+		{
+			name:     "year before EXX episode format",
+			filename: "Echo-2024-E01.mp4",
+			title:    "Echo",
+			year:     2024,
+			hasYear:  true,
+			isSeries: true,
+			season:   1,
+			episode:  1,
+		},
 	}
 
 	for _, tc := range tests {

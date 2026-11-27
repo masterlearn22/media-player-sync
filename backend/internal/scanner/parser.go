@@ -24,7 +24,7 @@ var (
 	// Series patterns: S01E01, Season 1 Episode 1, or Episode 1
 	seriesRegex      = regexp.MustCompile(`(?i)^(?P<title>.+?)[\.\s_-]+S(?P<season>\d{1,2})[\.\s_-]*E(?P<episode>\d{1,2})`)
 	longSeriesRegex  = regexp.MustCompile(`(?i)^(?P<title>.+?)[\.\s_-]+Season[\.\s_-]+(?P<season>\d{1,2})[\.\s_-]+Episode[\.\s_-]+(?P<episode>\d{1,2})`)
-	episodeOnlyRegex = regexp.MustCompile(`(?i)^(?P<title>.+?)[\.\s_-]+(?:Episode|Ep)[\.\s_-]*(?P<episode>\d{1,3})\b`)
+	episodeOnlyRegex = regexp.MustCompile(`(?i)^(?P<title>.+?)[\.\s_-]+(?:Episode[\.\s_-]*|Ep[\.\s_-]*|E)(?P<episode>\d{1,3})(?:[\.\s_-]|$)`)
 	// Movie pattern: title + separator + release year (supports dots, spaces, parens, underscores, hyphens)
 	movieRegex        = regexp.MustCompile(`^(?P<title>.+?)[\.\s\(_-]+(?P<year>(?:19|20)\d{2})(?:[\.\s\)\-_]|$)`)
 	trailingYearRegex = regexp.MustCompile(`^(?P<title>.+?)[\.\s\(_-]+(?P<year>(?:19|20)\d{2})[\.\s\)\-_]*$`)
