@@ -171,6 +171,8 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify({ sort_mode: sortMode, order }),
     }),
+  autoOrderCollection: (id: number) =>
+    request<CollectionDetail>(`/api/collections/${id}/auto-order`, { method: 'POST' }),
 
   saveProgress: (mediaId: number, positionSec: number, durationSec: number) =>
     request<WatchProgress>('/api/progress', {

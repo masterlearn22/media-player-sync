@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowLeft, ArrowUp, GripVertical, Play } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, GripVertical, ListOrdered, Play } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { MediaCard } from '../components/MediaCard';
 import { api } from '../services/api';
@@ -57,13 +57,8 @@ export function CollectionDetail({ collectionId, onNavigate }: CollectionDetailP
 
   const handleSortSwitch = async (mode: 'release' | 'chronological' | 'alphabetical') => {
     setSortMode(mode);
-    const res = await api.getCollectionDetail(collectionId, mode);
-    setDetail(res);
-    await api.updateCollectionOrder(
-      collectionId,
-      mode,
-      res.items.map((it, idx) => ({ media_id: it.id, chronological_order: idx + 1 })),
-    );
+    const updated = await api.updateCollectionOrder(collectionId, mode, []);
+    setDetail(updated);
   };
 
   const moveItem = async (fromIdx: number, toIdx: number) => {
@@ -141,9 +136,28 @@ export function CollectionDetail({ collectionId, onNavigate }: CollectionDetailP
 
       {sortMode === 'chronological' ? (
         <div className="space-y-2.5">
-          <p className="text-xs text-[#9E9E98]">
-            Drag rows or use the arrow buttons to arrange your custom chronological watch order.
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-[#9E9E98]">
+              Drag rows or use the arrow buttons to arrange your custom chronological watch order.
+            </p>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={async () => {
+                setSaving(true);
+                try {
+                  const updated = await api.autoOrderCollection(collectionId);
+                  setDetail(updated);
+                } finally {
+                  setSaving(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded border border-[#2A2A27] bg-[#1A1A18] px-3 py-1.5 text-xs font-medium text-[#F5F5F3] hover:border-[#C5A46D] disabled:opacity-50"
+            >
+              <ListOrdered className="h-3.5 w-3.5 text-[#C5A46D]" />
+              Auto-Order by # / Filename
+            </button>
+          </div>
           {detail.items.map((item, idx) => (
             <div
               key={item.id}
