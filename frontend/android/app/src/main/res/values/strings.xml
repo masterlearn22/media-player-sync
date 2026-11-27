@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">CineVault</string>
+    <string name="title_activity_main">CineVault</string>
+    <string name="package_name">com.cinevault.player</string>
+    <string name="custom_url_scheme">com.cinevault.player</string>
+</resources>
