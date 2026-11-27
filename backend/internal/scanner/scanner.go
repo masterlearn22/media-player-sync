@@ -230,6 +230,7 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (ScanSummary
 	_ = s.addWatchRecursive(lib.FolderPath, lib.ID)
 	tmdbKey, _ := s.store.GetSetting("tmdb_api_key")
 	existingSnapshots, _ := s.store.GetLibraryFileSnapshots(libraryID)
+	tmdbCache := make(map[string]TMDBMetadata)
 
 	type dirEntryIndex struct {
 		subFiles []string
@@ -328,22 +329,43 @@ func (s *Scanner) ScanLibrary(ctx context.Context, libraryID int64) (ScanSummary
 			backdropURL = fmt.Sprintf("/api/media/%d/backdrop", mediaID)
 		}
 
-		if tmdbKey != "" && (posterURL == "" || overview == "") {
-			meta, err := FetchTMDBMetadata(ctx, tmdbKey, s.posterCacheDir, parsed.Title, parsed.Year, parsed.IsSeries)
-			if err == nil {
-				if posterURL == "" {
-					posterURL = meta.PosterURL
-				}
-				if backdropURL == "" {
-					backdropURL = meta.BackdropURL
-				}
-				overview = meta.Overview
-				if collectionID == nil && meta.CollectionName != "" {
-					if col, cErr := s.store.GetOrCreateCollection(meta.CollectionName, posterURL); cErr == nil {
-						collectionID = &col.ID
-					}
+		snap := existingSnapshots[cleanPath]
+		existingPoster := snap.PosterURL
+		isThumbOnly := strings.HasPrefix(existingPoster, "/api/posters/thumb_")
+		needsTMDB := tmdbKey != "" && (posterURL == "" && (existingPoster == "" || isThumbOnly) || (snap.Overview == "" && overview == ""))
+
+		if needsTMDB {
+			tmdbQueryTitle := stripSeasonSuffix(parsed.Title)
+			yrKey := 0
+			if parsed.Year != nil {
+				yrKey = *parsed.Year
+			}
+			cacheKey := fmt.Sprintf("%s|%d|%t", strings.ToLower(tmdbQueryTitle), yrKey, parsed.IsSeries)
+			meta, cached := tmdbCache[cacheKey]
+			if !cached {
+				if fetched, err := FetchTMDBMetadata(ctx, tmdbKey, s.posterCacheDir, tmdbQueryTitle, parsed.Year, parsed.IsSeries); err == nil {
+					meta = fetched
+					tmdbCache[cacheKey] = fetched
 				}
 			}
+			if posterURL == "" && meta.PosterURL != "" {
+				posterURL = meta.PosterURL
+			}
+			if backdropURL == "" && meta.BackdropURL != "" {
+				backdropURL = meta.BackdropURL
+			}
+			if meta.Overview != "" {
+				overview = meta.Overview
+			}
+			if collectionID == nil && meta.CollectionName != "" {
+				if col, cErr := s.store.GetOrCreateCollection(meta.CollectionName, posterURL); cErr == nil {
+					collectionID = &col.ID
+				}
+			}
+		}
+
+		if posterURL == "" && existingPoster == "" {
+			posterURL = GenerateVideoThumbnail(ctx, cleanPath, probe.DurationSec, s.posterCacheDir)
 		}
 
 		if posterURL != "" || backdropURL != "" || overview != "" {
@@ -571,6 +593,17 @@ func naturalLessPath(a, b string) bool {
 		ib++
 	}
 	return len(a) < len(b)
+}
+
+var seasonSuffixRegex = regexp.MustCompile(`(?i)\s+(?:season\s*\d+|s\d{1,2}|bluray|webrip|web[\s-]?dl|hdtv|1080p|720p|2160p|4k).*$`)
+
+func stripSeasonSuffix(title string) string {
+	cleaned := seasonSuffixRegex.ReplaceAllString(strings.TrimSpace(title), "")
+	cleaned = strings.TrimSpace(cleaned)
+	if cleaned == "" {
+		return title
+	}
+	return cleaned
 }
 
 func isRelevantFile(path string) bool {
