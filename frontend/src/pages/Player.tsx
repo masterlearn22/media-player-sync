@@ -37,6 +37,7 @@ export function Player({ mediaId, startAt = 0, localFile, onExit, onNavigate }: 
   if (localFile) {
     return (
       <VideoPlayer
+        key={localFile.objectUrl}
         localFile={localFile}
         initialStartSec={0}
         onExit={onExit}

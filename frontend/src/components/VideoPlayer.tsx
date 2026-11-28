@@ -37,10 +37,17 @@ export function VideoPlayer({
   onExit,
   onSelectMedia,
 }: VideoPlayerProps) {
-  const { isDesktop, isMobile, toggleDesktopFullscreen } = usePlatform();
+  const {
+    isDesktop,
+    isMobile,
+    toggleDesktopFullscreen,
+    setDesktopFullscreen,
+    isDesktopFullscreen,
+  } = usePlatform();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hideTimerRef = useRef<number | undefined>(undefined);
+  const toastTimerRef = useRef<number | undefined>(undefined);
   const suppressBroadcastRef = useRef(false);
 
   const media = detail?.media;
@@ -67,7 +74,8 @@ export function VideoPlayer({
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
-    window.setTimeout(() => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
       setToast((prev) => (prev === msg ? '' : prev));
     }, 2000);
   }, []);
@@ -82,6 +90,10 @@ export function VideoPlayer({
   }, [localFile, media, isRemux, remuxStartOffset]);
 
   const effectiveTime = isRemux ? remuxStartOffset + currentTime : currentTime;
+  const effectiveTimeRef = useRef(effectiveTime);
+  effectiveTimeRef.current = effectiveTime;
+  const volumeRef = useRef(volume);
+  volumeRef.current = volume;
 
   const saveCurrentProgress = useCallback(
     async (pos?: number, dur?: number) => {
@@ -291,8 +303,7 @@ export function VideoPlayer({
     return () => window.clearInterval(id);
   }, [playing, media, localFile, saveCurrentProgress]);
 
-  const revealControls = useCallback(() => {
-    setControlsVisible(true);
+  const scheduleHideControls = useCallback(() => {
     if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
     hideTimerRef.current = window.setTimeout(() => {
       if (videoRef.current && !videoRef.current.paused) {
@@ -300,6 +311,34 @@ export function VideoPlayer({
       }
     }, 3000);
   }, []);
+
+  const revealControls = useCallback(() => {
+    setControlsVisible(true);
+    scheduleHideControls();
+  }, [scheduleHideControls]);
+
+  useEffect(() => {
+    return () => {
+      if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isDesktop) {
+      void isDesktopFullscreen?.()
+        ?.then((fs) => {
+          if (typeof fs === 'boolean') setIsFullscreen(fs);
+        })
+        .catch(() => {});
+      return;
+    }
+    const onFullscreenChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
+  }, [isDesktop, isDesktopFullscreen]);
 
   const togglePlay = useCallback(() => {
     const v = videoRef.current;
@@ -314,7 +353,17 @@ export function VideoPlayer({
 
   const toggleFullscreen = useCallback(async () => {
     if (isDesktop) {
-      await toggleDesktopFullscreen();
+      try {
+        const next = await toggleDesktopFullscreen();
+        if (typeof next === 'boolean') {
+          setIsFullscreen(next);
+        } else {
+          setIsFullscreen((prev) => !prev);
+        }
+      } catch {
+        setIsFullscreen((prev) => !prev);
+      }
+      return;
     }
     const el = containerRef.current;
     if (!el) return;
@@ -333,38 +382,47 @@ export function VideoPlayer({
 
   const handleExit = useCallback(async () => {
     await saveCurrentProgress();
-    if (document.fullscreenElement) {
+    if (isDesktop) {
+      await setDesktopFullscreen(false)?.catch?.(() => {});
+    } else if (document.fullscreenElement) {
       await document.exitFullscreen().catch(() => {});
     }
     onExit();
-  }, [onExit, saveCurrentProgress]);
+  }, [isDesktop, onExit, saveCurrentProgress, setDesktopFullscreen]);
 
   // In-player keyboard shortcuts (PRD 4.2).
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement) return;
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      ) {
+        return;
+      }
       const v = videoRef.current;
       switch (e.key) {
         case ' ':
           e.preventDefault();
+          if (e.target instanceof HTMLButtonElement) e.target.blur();
           togglePlay();
           break;
         case 'ArrowLeft':
           e.preventDefault();
-          seekTo(effectiveTime - 10, true);
+          seekTo(effectiveTimeRef.current - 10, true);
           showToast('-10s');
           revealControls();
           break;
         case 'ArrowRight':
           e.preventDefault();
-          seekTo(effectiveTime + 10, true);
+          seekTo(effectiveTimeRef.current + 10, true);
           showToast('+10s');
           revealControls();
           break;
         case 'ArrowUp':
           e.preventDefault();
           if (v) {
-            const next = Math.min(1, +(volume + 0.05).toFixed(2));
+            const next = Math.min(1, +(volumeRef.current + 0.05).toFixed(2));
             v.volume = next;
             v.muted = false;
             setVolume(next);
@@ -375,7 +433,7 @@ export function VideoPlayer({
         case 'ArrowDown':
           e.preventDefault();
           if (v) {
-            const next = Math.max(0, +(volume - 0.05).toFixed(2));
+            const next = Math.max(0, +(volumeRef.current - 0.05).toFixed(2));
             v.volume = next;
             setVolume(next);
             showToast(`Volume ${Math.round(next * 100)}%`);
@@ -411,14 +469,12 @@ export function VideoPlayer({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     cycleSubtitles,
-    effectiveTime,
     handleExit,
     revealControls,
     seekTo,
     showToast,
     toggleFullscreen,
     togglePlay,
-    volume,
   ]);
 
   const title = localFile ? localFile.name : media?.title || 'Playing';
@@ -430,15 +486,19 @@ export function VideoPlayer({
     <div
       ref={containerRef}
       onMouseMove={revealControls}
+      onPointerMove={revealControls}
+      onPointerDown={revealControls}
       onClick={() => revealControls()}
-      className="fixed inset-0 z-40 flex flex-col bg-black select-none"
+      className={`fixed inset-0 z-40 isolate overflow-hidden bg-black select-none ${
+        !controlsVisible && playing ? 'cursor-none' : ''
+      }`}
     >
       <video
         ref={videoRef}
         src={streamSrc}
         autoPlay
         crossOrigin="anonymous"
-        className="h-full w-full object-contain"
+        className="relative z-0 h-full w-full object-contain"
         onClick={(e) => {
           e.stopPropagation();
           togglePlay();
@@ -451,6 +511,7 @@ export function VideoPlayer({
         }}
         onPlay={() => {
           setPlaying(true);
+          scheduleHideControls();
           if (!suppressBroadcastRef.current && syncEnabled && media) {
             sendMessage({
               type: 'PLAY',
@@ -464,6 +525,8 @@ export function VideoPlayer({
         }}
         onPause={() => {
           setPlaying(false);
+          setControlsVisible(true);
+          if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
           void saveCurrentProgress();
           if (!suppressBroadcastRef.current && syncEnabled && media) {
             sendMessage({
@@ -499,14 +562,14 @@ export function VideoPlayer({
       </video>
 
       {toast && (
-        <div className="pointer-events-none absolute top-20 left-1/2 -translate-x-1/2 rounded border border-[#2A2A27] bg-[#1A1A18] px-3.5 py-1.5 text-xs font-medium text-[#F5F5F3] shadow-card">
+        <div className="pointer-events-none absolute top-20 left-1/2 z-30 -translate-x-1/2 rounded border border-[#2A2A27] bg-[#1A1A18] px-3.5 py-1.5 text-xs font-medium text-[#F5F5F3] shadow-card">
           {toast}
         </div>
       )}
 
       {/* Top Overlay Bar */}
       <div
-        className={`absolute inset-x-0 top-0 flex items-center justify-between gap-4 bg-gradient-to-b from-black/90 via-black/50 to-transparent px-5 py-4 transition-opacity duration-200 ${
+        className={`absolute inset-x-0 top-0 z-20 will-change-[opacity] flex items-center justify-between gap-4 bg-gradient-to-b from-black/90 via-black/50 to-transparent px-5 py-4 transition-opacity duration-200 ${
           controlsVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
         }`}
       >
@@ -608,7 +671,7 @@ export function VideoPlayer({
       {/* Bottom Controls Overlay */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/75 to-transparent px-5 pb-5 pt-10 transition-opacity duration-200 ${
+        className={`absolute inset-x-0 bottom-0 z-20 will-change-[opacity] bg-gradient-to-t from-black/95 via-black/75 to-transparent px-5 pb-5 pt-10 transition-opacity duration-200 ${
           controlsVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
         }`}
       >
