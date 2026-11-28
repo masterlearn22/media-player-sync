@@ -140,16 +140,37 @@ func (a *App) WindowClose() {
 	}
 }
 
-// ToggleFullscreen toggles native Wails window fullscreen mode.
-func (a *App) ToggleFullscreen() {
+// ToggleFullscreen toggles native Wails window fullscreen mode and returns the new state.
+func (a *App) ToggleFullscreen() bool {
 	if a.ctx == nil {
-		return
+		return false
 	}
 	if runtime.WindowIsFullscreen(a.ctx) {
 		runtime.WindowUnfullscreen(a.ctx)
-	} else {
-		runtime.WindowFullscreen(a.ctx)
+		return false
 	}
+	runtime.WindowFullscreen(a.ctx)
+	return true
+}
+
+// SetFullscreen sets native Wails window fullscreen mode explicitly.
+func (a *App) SetFullscreen(fullscreen bool) {
+	if a.ctx == nil {
+		return
+	}
+	if fullscreen {
+		runtime.WindowFullscreen(a.ctx)
+	} else if runtime.WindowIsFullscreen(a.ctx) {
+		runtime.WindowUnfullscreen(a.ctx)
+	}
+}
+
+// IsFullscreen reports whether the native Wails window is currently fullscreen.
+func (a *App) IsFullscreen() bool {
+	if a.ctx == nil {
+		return false
+	}
+	return runtime.WindowIsFullscreen(a.ctx)
 }
 
 func resolveAppDataDir() string {

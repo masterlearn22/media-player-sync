@@ -8,7 +8,9 @@ interface WailsAppBindings {
   WindowMinimize?: () => Promise<void>;
   WindowMaximize?: () => Promise<void>;
   WindowClose?: () => Promise<void>;
-  ToggleFullscreen?: () => Promise<void>;
+  ToggleFullscreen?: () => Promise<boolean>;
+  SetFullscreen?: (fullscreen: boolean) => Promise<void>;
+  IsFullscreen?: () => Promise<boolean>;
   GetServerInfo?: () => Promise<{ port: number; lan_ips: string[]; urls: string[]; ffmpeg_available: boolean }>;
 }
 
@@ -44,6 +46,8 @@ export function usePlatform() {
       windowMaximize: () => bindings?.WindowMaximize?.(),
       windowClose: () => bindings?.WindowClose?.(),
       toggleDesktopFullscreen: () => bindings?.ToggleFullscreen?.(),
+      setDesktopFullscreen: (fullscreen: boolean) => bindings?.SetFullscreen?.(fullscreen),
+      isDesktopFullscreen: () => bindings?.IsFullscreen?.(),
     };
   }, []);
 }

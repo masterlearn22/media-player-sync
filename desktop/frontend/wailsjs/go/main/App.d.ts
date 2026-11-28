@@ -6,9 +6,13 @@ export function GetPendingOpenFile():Promise<string>;
 
 export function GetServerInfo():Promise<backend.HealthInfo>;
 
+export function IsFullscreen():Promise<boolean>;
+
 export function SelectMediaFolder():Promise<string>;
 
-export function ToggleFullscreen():Promise<void>;
+export function SetFullscreen(arg1:boolean):Promise<void>;
+
+export function ToggleFullscreen():Promise<boolean>;
 
 export function WindowClose():Promise<void>;
 

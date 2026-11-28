@@ -10,8 +10,16 @@ export function GetServerInfo() {
   return window['go']['main']['App']['GetServerInfo']();
 }
 
+export function IsFullscreen() {
+  return window['go']['main']['App']['IsFullscreen']();
+}
+
 export function SelectMediaFolder() {
   return window['go']['main']['App']['SelectMediaFolder']();
+}
+
+export function SetFullscreen(arg1) {
+  return window['go']['main']['App']['SetFullscreen'](arg1);
 }
 
 export function ToggleFullscreen() {
