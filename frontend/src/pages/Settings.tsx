@@ -1,11 +1,13 @@
-import { FolderOpen, FolderPlus, RefreshCw, Save, Server, Trash2 } from 'lucide-react';
+import { FolderOpen, FolderPlus, Info, RefreshCw, Save, Server, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { usePlatform } from '../hooks/usePlatform';
 import { api } from '../services/api';
 import type { HealthInfo, Library } from '../types/media';
 
 export function Settings() {
-  const { hasNativeFolderPicker, selectMediaFolder } = usePlatform();
+  const { hasNativeFolderPicker, isDesktop, isMobile, selectMediaFolder } = usePlatform();
+  const appVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.0.0';
+  const platformLabel = isMobile ? 'Android APK' : isDesktop ? 'Windows Desktop' : 'Web Browser';
   const [libraries, setLibraries] = useState<Library[]>([]);
   const [health, setHealth] = useState<HealthInfo | null>(null);
   const [tmdbKey, setTmdbKey] = useState('');
@@ -94,11 +96,18 @@ export function Settings() {
 
   return (
     <div className="mx-auto max-w-4xl space-y-8">
-      <div>
-        <h1 className="text-xl font-semibold text-[#F5F5F3]">Server & Library Settings</h1>
-        <p className="text-xs text-[#9E9E98] mt-1">
-          Configure local SSD folders, optional offline-first TMDB metadata caching, and LAN mobile access.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold text-[#F5F5F3]">Server & Library Settings</h1>
+          <p className="text-xs text-[#9E9E98] mt-1">
+            Configure local SSD folders, optional offline-first TMDB metadata caching, and LAN mobile access.
+          </p>
+        </div>
+        <span className="inline-flex items-center gap-1.5 rounded border border-[#2A2A27] bg-[#1A1A18] px-2.5 py-1 text-xs font-mono text-[#C5A46D]">
+          <span>v{appVersion}</span>
+          <span className="text-[#9E9E98]">·</span>
+          <span className="text-[#F5F5F3]">{platformLabel}</span>
+        </span>
       </div>
 
       {statusMsg && (
@@ -263,6 +272,27 @@ export function Settings() {
             Save Key
           </button>
         </form>
+      </section>
+
+      {/* Application Version Info */}
+      <section className="rounded-md border border-[#2A2A27] bg-[#1A1A18] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Info className="h-4 w-4 text-[#C5A46D]" />
+            <div>
+              <h2 className="text-sm font-semibold text-[#F5F5F3]">Application Info</h2>
+              <p className="text-xs text-[#9E9E98]">Installed client build version and runtime platform.</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 font-mono text-xs">
+            <span className="rounded border border-[#2A2A27] bg-[#111110] px-2.5 py-1 text-[#9E9E98]">
+              {platformLabel}
+            </span>
+            <span className="rounded border border-[#C5A46D] bg-[#111110] px-2.5 py-1 font-semibold text-[#C5A46D]">
+              v{appVersion}
+            </span>
+          </div>
+        </div>
       </section>
     </div>
   );
