@@ -93,7 +93,7 @@ jobs:
 
           cd frontend
           npm ci
-          npm run build
+          APP_VERSION="$VER" npm run build
           npx cap sync android
           cd android
           chmod +x gradlew

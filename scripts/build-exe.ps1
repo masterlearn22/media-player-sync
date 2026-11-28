@@ -33,6 +33,7 @@ if (Test-Path $WailsJsonPath) {
 New-Item -ItemType Directory -Force -Path $ReleaseDir | Out-Null
 
 Write-Host "[1/5] Building shared React frontend (v$Version)..." -ForegroundColor Cyan
+$env:APP_VERSION = $Version
 Push-Location $FrontendDir
 try {
     & npm.cmd run build

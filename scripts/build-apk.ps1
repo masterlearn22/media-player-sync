@@ -61,6 +61,7 @@ Write-Host "Using JAVA_HOME=$env:JAVA_HOME" -ForegroundColor DarkGray
 Write-Host "Using ANDROID_HOME=$env:ANDROID_HOME" -ForegroundColor DarkGray
 
 Write-Host "[1/4] Building shared React frontend..." -ForegroundColor Cyan
+$env:APP_VERSION = $Version
 Push-Location $FrontendDir
 try {
     & npm.cmd run build
